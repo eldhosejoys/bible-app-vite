@@ -28,17 +28,90 @@ import GlobalNoteTooltip from "./GlobalNoteTooltip";
 import NoteEditor from "./NoteEditor";
 import './Content.css';
 
-// Helper function to parse verse parameter like "4" or "4-7"
+// Helper function to parse verse parameter like "4" or "4-7" (handles whitespace and reversed ranges)
 function parseVerseRange(verseParam) {
   if (!verseParam) return [];
-  const parts = verseParam.split('-').map(Number);
-  if (parts.length === 1 && !isNaN(parts[0])) {
+  const cleaned = String(verseParam).trim();
+  const parts = cleaned.split('-').map(p => Number(p.trim()));
+  if (parts.length === 1 && Number.isInteger(parts[0]) && parts[0] > 0) {
     return [parts[0], parts[0]]; // It's a single verse
   }
-  if (parts.length === 2 && !isNaN(parts[0]) && !isNaN(parts[1]) && parts[0] <= parts[1]) {
-    return [parts[0], parts[1]]; // It's a valid range
+  if (
+    parts.length === 2 &&
+    Number.isInteger(parts[0]) &&
+    Number.isInteger(parts[1]) &&
+    parts[0] > 0 &&
+    parts[1] > 0
+  ) {
+    return parts[0] <= parts[1] ? [parts[0], parts[1]] : [parts[1], parts[0]];
   }
   return []; // Invalid format
+}
+
+// Find the DOM card element covering a specific verse number inside a container
+function findVerseElement(container, verseNum) {
+  if (!container || !verseNum) return null;
+  const direct = container.querySelector(`[data-verse-start="${verseNum}"]`);
+  if (direct) return direct;
+
+  const cards = container.querySelectorAll('[data-verse-start][data-verse-end]');
+  for (const card of cards) {
+    const start = Number(card.getAttribute('data-verse-start'));
+    const end = Number(card.getAttribute('data-verse-end'));
+    if (verseNum >= start && verseNum <= end) {
+      return card;
+    }
+  }
+  return null;
+}
+
+function getStickyHeaderHeight() {
+  const header = document.querySelector('nav.sticky-top');
+  return header ? header.getBoundingClientRect().height : 0;
+}
+
+function getWindowTargetY(el) {
+  if (!el) return 0;
+  const headerHeight = getStickyHeaderHeight();
+  const rect = el.getBoundingClientRect();
+  const usableHeight = Math.max(window.innerHeight - headerHeight, 100);
+  const rawY = rect.height >= usableHeight - 32
+    ? window.scrollY + rect.top - headerHeight - 16
+    : window.scrollY + rect.top - headerHeight - (usableHeight - rect.height) / 2;
+  return Math.max(0, rawY);
+}
+
+function scrollWindowToElement(el, behavior = 'auto') {
+  if (!el) return null;
+  const targetY = getWindowTargetY(el);
+  window.scrollTo({ top: targetY, behavior });
+  return targetY;
+}
+
+function getContainerTargetTop(container, el) {
+  if (!container || !el) return 0;
+  const containerRect = container.getBoundingClientRect();
+  const elRect = el.getBoundingClientRect();
+  const relativeTop = elRect.top - containerRect.top + container.scrollTop;
+  const rawTop = elRect.height >= container.clientHeight - 16
+    ? relativeTop - 8
+    : relativeTop - (container.clientHeight / 2) + (elRect.height / 2);
+  return Math.max(0, rawTop);
+}
+
+function scrollContainerToElement(container, el, behavior = 'auto') {
+  if (!container || !el) return null;
+  const targetTop = getContainerTargetTop(container, el);
+  container.scrollTo({ top: targetTop, behavior });
+  return targetTop;
+}
+
+function isBodyScrollLockedByModal() {
+  return (
+    document.body.classList.contains('modal-open') ||
+    document.body.style.overflow === 'hidden' ||
+    Boolean(document.querySelector('.modal.show'))
+  );
 }
 
 function Content({ book, chapter, verse }) {
@@ -74,8 +147,14 @@ function Content({ book, chapter, verse }) {
   const [hoverNoteTooltip, setHoverNoteTooltip] = useState(null); // { note, x, y }
 
   const [chapterUserData, setChapterUserData] = useState({ bookmarks: [], notes: [], highlights: [] });
-  const [isUserDataLoaded, setIsUserDataLoaded] = useState(false);
+  const [loadedUserDataKey, setLoadedUserDataKey] = useState(null);
+  const [loadedHeadingsBook, setLoadedHeadingsBook] = useState(null);
+  const [loadedCrossRefsBook, setLoadedCrossRefsBook] = useState(null);
   const [settingsTick, setSettingsTick] = useState(0);
+
+  const currentChapterKey = `${params.book}/${params.chapter}`;
+  const currentBookKey = String(params.book);
+  const isUserDataLoaded = loadedUserDataKey === currentChapterKey;
 
   // Optimized O(1) Lookup Maps from chapterUserData
   const userBookmarksMap = useMemo(() => {
@@ -110,13 +189,15 @@ function Content({ book, chapter, verse }) {
     return map;
   }, [chapterUserData.highlights]);
 
-  const itemsRef = useRef([]);
-  const itemsRef2 = useRef([]);
+  const singlePaneRef = useRef(null);
+  const splitContainerRef = useRef(null);
   const pane1Ref = useRef(null);
   const pane2Ref = useRef(null);
-  const highlightedElementsRef = useRef({ verse: null, button: null, timer: null });
   const tooltipTimeoutRef = useRef(null);
   const lastScrolledKeyRef = useRef(null);
+  const prevChapterKeyRef = useRef(null);
+  const programmaticScrollUntilRef = useRef(0);
+  const resetActivePaneRef = useRef(() => {});
   const loadedBibleUrlRef = useRef(null);
   const loadedBibleUrl2Ref = useRef(null);
   const loadedBookRef = useRef(null);
@@ -124,6 +205,9 @@ function Content({ book, chapter, verse }) {
 
   // Fetch user data (bookmarks, notes, highlights)
   useEffect(() => {
+    let cancelled = false;
+    const chapterKey = `${params.book}/${params.chapter}`;
+
     const fetchUserData = async () => {
       if (!params.book || !params.chapter) return;
       try {
@@ -132,11 +216,15 @@ function Content({ book, chapter, verse }) {
           getNotesForChapter(params.book, params.chapter),
           getHighlightsForChapter(params.book, params.chapter)
         ]);
-        setChapterUserData({ bookmarks, notes, highlights });
+        if (!cancelled) {
+          setChapterUserData({ bookmarks, notes, highlights });
+        }
       } catch (e) {
         console.error("Error fetching user data", e);
       } finally {
-        setIsUserDataLoaded(true);
+        if (!cancelled) {
+          setLoadedUserDataKey(chapterKey);
+        }
       }
     };
 
@@ -148,7 +236,10 @@ function Content({ book, chapter, verse }) {
       fetchUserData();
     });
 
-    return () => unsubscribe();
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
   }, [params.book, params.chapter, refreshKey]);
 
   // Listen for theme changes (optional but good for consistency without reload)
@@ -336,29 +427,24 @@ function Content({ book, chapter, verse }) {
     } catch (error) { console.error("Titles fetch failed:", error); return null; }
   };
 
-  // --- DATA FETCHING EFFECT ---
   // --- DATA FETCHING EFFECT (Bible Text, Titles, etc) ---
   useEffect(() => {
+    let cancelled = false;
     window.speechSynthesis.cancel();
 
-    // Reset temporary selection and scroll states on navigation
-    setActiveCrossReference({});
-    setSelectedVerses([]);
-    setIsSelectionMode(false);
-    itemsRef.current = [];
-    itemsRef2.current = [];
+    // Reset temporary selection only when non-empty to avoid redundant re-renders
+    setActiveCrossReference(prev => (Object.keys(prev).length > 0 ? {} : prev));
+    setSelectedVerses(prev => (prev.length > 0 ? [] : prev));
+    setIsSelectionMode(prev => (prev ? false : prev));
 
     const currentBibleUrl = getBible();
-    const currentBibleUrl2 = isSplitViewEnabled() ? getBibleUrlForLanguage(getLanguage2()) : null;
+    const splitEnabled = isSplitViewEnabled();
+    const currentBibleUrl2 = splitEnabled ? getBibleUrlForLanguage(getLanguage2()) : null;
     const bibleUrlChanged = loadedBibleUrlRef.current !== currentBibleUrl;
     const bibleUrl2Changed = loadedBibleUrl2Ref.current !== currentBibleUrl2;
-    const bookChanged = loadedBookRef.current !== params.book;
-    const chapterChanged = loadedChapterRef.current !== params.chapter;
-
-    // Reset user data loaded flag only on book or chapter navigation (not on settings changes)
-    if (bookChanged || chapterChanged) {
-      setIsUserDataLoaded(false);
-    }
+    const bookKey = String(params.book);
+    const bookChanged = loadedBookRef.current !== bookKey;
+    const chapterChanged = loadedChapterRef.current !== String(params.chapter);
 
     // Reset data states only when strictly necessary to avoid flickering
     if (bibleUrlChanged) {
@@ -369,79 +455,122 @@ function Content({ book, chapter, verse }) {
     }
     if (bookChanged) {
       setHeadingsData(null);
+      setLoadedHeadingsBook(null);
       setCrossRefData(null);
+      setLoadedCrossRefsBook(null);
     }
 
     const fetchData = async () => {
       try {
-        // Fetch static title resources once
-        let titles = titlesData;
-        if (!titles) {
-          titles = await getAllTitles();
-          if (titles) setTitlesData(titles);
+        const tasks = [];
+
+        if (!titlesData) {
+          tasks.push(
+            getAllTitles().then(titles => {
+              if (!cancelled && titles) setTitlesData(titles);
+            })
+          );
         }
 
-        // Fetch static intros once
-        let intros = introData;
-        if (!intros) {
-          intros = await getIntroInfos();
-          if (intros) setIntroData(intros);
+        if (!introData) {
+          tasks.push(
+            getIntroInfos().then(intros => {
+              if (!cancelled && intros) setIntroData(intros);
+            })
+          );
         }
 
-        // Fetch translation dynamically when changed
-        let bible = bibleData;
-        if (bibleUrlChanged || !bible) {
-          bible = await getCacheData('cache', currentBibleUrl).then(cached => cached || axios.get(currentBibleUrl).then(res => res.data));
-          if (bible) {
-            addDataIntoCache('cache', currentBibleUrl, bible);
-            setBibleData(bible);
-            loadedBibleUrlRef.current = currentBibleUrl;
-          }
+        if (bibleUrlChanged || !bibleData) {
+          tasks.push(
+            getCacheData('cache', currentBibleUrl)
+              .then(cached => cached || axios.get(currentBibleUrl).then(res => res.data))
+              .then(bible => {
+                if (!cancelled && bible) {
+                  addDataIntoCache('cache', currentBibleUrl, bible);
+                  loadedBibleUrlRef.current = currentBibleUrl;
+                  setBibleData(bible);
+                }
+              })
+          );
         }
 
-        // Fetch secondary translation if split view active
-        if (isSplitViewEnabled()) {
-          let bible2 = bibleData2;
-          if (bibleUrl2Changed || !bible2) {
-            bible2 = await getCacheData('cache', currentBibleUrl2).then(cached => cached || axios.get(currentBibleUrl2).then(res => res.data));
-            if (bible2) {
-              addDataIntoCache('cache', currentBibleUrl2, bible2);
-              setBibleData2(bible2);
-              loadedBibleUrl2Ref.current = currentBibleUrl2;
-            }
+        if (splitEnabled) {
+          if (bibleUrl2Changed || !bibleData2) {
+            tasks.push(
+              getCacheData('cache', currentBibleUrl2)
+                .then(cached => cached || axios.get(currentBibleUrl2).then(res => res.data))
+                .then(bible2 => {
+                  if (!cancelled && bible2) {
+                    addDataIntoCache('cache', currentBibleUrl2, bible2);
+                    loadedBibleUrl2Ref.current = currentBibleUrl2;
+                    setBibleData2(bible2);
+                  }
+                })
+            );
           }
         } else {
           setBibleData2(null);
           loadedBibleUrl2Ref.current = null;
         }
 
-        // Fetch headings if book changed
-        let headings = headingsData;
-        if (bookChanged || !headings) {
-          headings = await getHeadings();
-          setHeadingsData(headings);
+        if (bookChanged || loadedHeadingsBook !== bookKey) {
+          tasks.push(
+            getHeadings()
+              .then(headings => {
+                if (!cancelled) {
+                  setHeadingsData(headings);
+                  setLoadedHeadingsBook(bookKey);
+                }
+              })
+              .catch(() => {
+                if (!cancelled) {
+                  setHeadingsData(null);
+                  setLoadedHeadingsBook(bookKey);
+                }
+              })
+          );
         }
 
-        // Fetch cross refs if book changed
-        let crossRefs = crossRefData;
-        if (bookChanged || !crossRefs) {
-          crossRefs = await getCrossRefs();
-          setCrossRefData(crossRefs);
+        if (bookChanged || loadedCrossRefsBook !== bookKey) {
+          tasks.push(
+            getCrossRefs()
+              .then(crossRefs => {
+                if (!cancelled) {
+                  setCrossRefData(crossRefs);
+                  setLoadedCrossRefsBook(bookKey);
+                }
+              })
+              .catch(() => {
+                if (!cancelled) {
+                  setCrossRefData([]);
+                  setLoadedCrossRefsBook(bookKey);
+                }
+              })
+          );
         }
 
-        if (bookChanged) {
-          loadedBookRef.current = params.book;
-        }
-        if (chapterChanged) {
-          loadedChapterRef.current = params.chapter;
-        }
+        await Promise.all(tasks);
 
+        if (!cancelled) {
+          if (bookChanged) {
+            loadedBookRef.current = bookKey;
+          }
+          if (chapterChanged) {
+            loadedChapterRef.current = String(params.chapter);
+          }
+        }
       } catch (error) {
-        console.error("Error fetching page data:", error);
+        if (!cancelled) {
+          console.error("Error fetching page data:", error);
+        }
       }
     };
 
     fetchData();
+
+    return () => {
+      cancelled = true;
+    };
   }, [location, settingsTick]);
 
   // Effect to manage document title and active chapter name side effects
@@ -646,7 +775,11 @@ function Content({ book, chapter, verse }) {
   const renderCards = (currentBibleData, paneLang, isSecondPane) => {
     // Return early if essential data isn't loaded yet
     if (!currentBibleData || !titlesData || !isUserDataLoaded) {
-      return [<div className="spinner-grow text-center" key="loading" role="status"><span className="visually-hidden">Loading...</span></div>];
+      return [
+        <div key="loading" className="d-flex justify-content-center w-100 my-4">
+          <div className="spinner-grow" role="status"><span className="visually-hidden">Loading...</span></div>
+        </div>
+      ];
     }
 
     // Get user preferences from localStorage
@@ -697,12 +830,6 @@ function Content({ book, chapter, verse }) {
       const finalContent = [];
       const currentChapterVerses = currentBibleData.filter(obj => Number(obj.b) == params.book && Number(obj.c) == params.chapter);
       const [startVerse, endVerse] = parseVerseRange(params.verse);
-      
-      if (!isSecondPane) {
-        itemsRef.current = []; // Reset refs for the first pane only
-      } else {
-        itemsRef2.current = []; // Reset refs for the second pane only
-      }
 
       // Helper to identify grouping for a verse based on saved items
       const getVerseGroupingKey = (vNum) => {
@@ -775,27 +902,21 @@ function Content({ book, chapter, verse }) {
           const wrapperMarginClass = (isGroupSelected && isNextSelected) ? 'col mb-0 pushdata' : `col ${currentCompact ? compactMargin : 'mb-2'} pushdata`;
 
           finalContent.push(
-            <div key={`url-group-${startVerse}-${endVerse}`} className={wrapperMarginClass} id={isSecondPane ? undefined : `v-${startVerse}`}>
+            <div
+              key={`url-group-${startVerse}-${endVerse}`}
+              className={wrapperMarginClass}
+              id={isSecondPane ? undefined : `v-${startVerse}`}
+              data-verse-start={startVerse}
+              data-verse-end={endVerse}
+            >
               <div
                 className={`words-text-card ${currentCompact ? '' : 'shadow-sm card'} ${selectionClass}`}
                 data-theme={currentTheme}
                 onClick={() => handleVerseSelectRange(startVerse, endVerse)}
                 style={{ cursor: 'pointer', transition: 'all 0.2s ease' }}
               >
-                {/* Assign the ref of all verses in range to this group element */}
                 <div
                   className="card-body rounded col-12"
-                  ref={el => {
-                    if (!isSecondPane) {
-                      for (let k = 0; k < versesInRange.length; k++) {
-                        itemsRef.current[i + k] = el;
-                      }
-                    } else {
-                      for (let k = 0; k < versesInRange.length; k++) {
-                        itemsRef2.current[i + k] = el;
-                      }
-                    }
-                  }}
                   style={cardStyle}
                 >
                   <div className="d-flex flex-row row-col-3 g-2 text-break">
@@ -925,7 +1046,13 @@ function Content({ book, chapter, verse }) {
             const wrapperMarginClass = (isGroupSelected && isNextSelected) ? 'col mb-0 pushdata' : `col ${currentCompact ? compactMargin : 'mb-2'} pushdata`;
 
             finalContent.push(
-              <div key={`group-${groupKey.type}-${groupKey.id}`} className={wrapperMarginClass} id={isSecondPane ? undefined : `v-${groupStartV}`}>
+              <div
+                key={`group-${groupKey.type}-${groupKey.id}`}
+                className={wrapperMarginClass}
+                id={isSecondPane ? undefined : `v-${groupStartV}`}
+                data-verse-start={groupStartV}
+                data-verse-end={groupEndV}
+              >
                 <div
                   className={`words-text-card ${currentCompact ? '' : 'shadow-sm card'} ${selectionClass}`}
                   onClick={() => handleVerseSelectRange(groupStartV, groupEndV)}
@@ -933,17 +1060,6 @@ function Content({ book, chapter, verse }) {
                 >
                   <div
                     className="card-body rounded col-12"
-                    ref={el => {
-                      if (!isSecondPane) {
-                        for (let k = 0; k < groupVerses.length; k++) {
-                          itemsRef.current[i + k] = el;
-                        }
-                      } else {
-                        for (let k = 0; k < groupVerses.length; k++) {
-                          itemsRef2.current[i + k] = el;
-                        }
-                      }
-                    }}
                     style={cardStyle}
                   >
                     <div className="d-flex flex-row row-col-3 g-2 text-break">
@@ -1002,7 +1118,13 @@ function Content({ book, chapter, verse }) {
             const wrapperMarginClass = (isSelected && isNextSelected) ? 'col mb-0 pushdata' : `col ${currentCompact ? compactMargin : 'mb-2'} pushdata`;
 
             finalContent.push(
-              <div key={`v-${verseData.v}`} className={wrapperMarginClass} id={isSecondPane ? undefined : `v-${verseData.v}`}>
+              <div
+                key={`v-${verseData.v}`}
+                className={wrapperMarginClass}
+                id={isSecondPane ? undefined : `v-${verseData.v}`}
+                data-verse-start={verseNum}
+                data-verse-end={verseNum}
+              >
                 <div
                   className={`words-text-card ${currentCompact ? '' : 'shadow-sm card'} ${selectionClass}`}
                   data-theme={currentTheme}
@@ -1014,13 +1136,6 @@ function Content({ book, chapter, verse }) {
                 >
                   <div
                     className="card-body rounded col-12"
-                    ref={el => {
-                      if (!isSecondPane) {
-                        itemsRef.current[i] = el;
-                      } else {
-                        itemsRef2.current[i] = el;
-                      }
-                    }}
                     style={cardStyle}
                   >
                     <div className="d-flex flex-row row-col-3 g-2 text-break">
@@ -1084,86 +1199,234 @@ function Content({ book, chapter, verse }) {
   }, [params.book, params.chapter, params.verse, bibleData]);
 
 
+  // Prevent browser auto scroll restoration from overriding verse positioning on hard refresh
   useEffect(() => {
-    // Wait until essential layout data has loaded to prevent premature scrolling.
-    const isLayoutReady = 
-      bibleData && 
-      isUserDataLoaded && 
-      crossRefData !== null && 
-      (!isSplitView || bibleData2);
+    if (!('scrollRestoration' in window.history)) return;
+    const prevRestoration = window.history.scrollRestoration;
+    window.history.scrollRestoration = 'manual';
+    return () => {
+      window.history.scrollRestoration = prevRestoration;
+    };
+  }, []);
+
+  useEffect(() => {
+    const scrollKey = `${location.key}:${location.pathname}`;
+    if (lastScrolledKeyRef.current === scrollKey) return;
+
+    const currentBibleUrl = getBible();
+    const currentBibleUrl2 = isSplitView ? getBibleUrlForLanguage(getLanguage2()) : null;
+    const isInfoPage = params.chapter === 'info';
+
+    const isBibleReady = bibleData && loadedBibleUrlRef.current === currentBibleUrl;
+    const isBible2Ready = !isSplitView || (bibleData2 && loadedBibleUrl2Ref.current === currentBibleUrl2);
+    const isHeadingsReady = isInfoPage || loadedHeadingsBook === currentBookKey;
+    // Only wait for cross references (8.1MB) when they are globally enabled and affect layout
+    const isCrossRefsReady = isInfoPage || !areReferencesEnabled() || loadedCrossRefsBook === currentBookKey;
+
+    const isLayoutReady = isInfoPage
+      ? Boolean(titlesData)
+      : Boolean(
+          titlesData &&
+          isBibleReady &&
+          isBible2Ready &&
+          isUserDataLoaded &&
+          isHeadingsReady &&
+          isCrossRefsReady
+        );
 
     if (!isLayoutReady) return;
 
-    const currentScrollKey = location.pathname;
+    let cancelled = false;
+    let userInteracted = false;
+    let modalCheckTimer = null;
+    let settleTimer = null;
+    let rafId = null;
+    let rafId2 = null;
 
-    const performScroll = () => {
-      if (params.verse) {
+    const markUserInteracted = () => {
+      userInteracted = true;
+    };
+
+    const userEvents = ['wheel', 'touchstart', 'pointerdown', 'keydown'];
+    userEvents.forEach(evt => window.addEventListener(evt, markUserInteracted, { passive: true, once: true }));
+
+    const isSameChapter = prevChapterKeyRef.current === currentChapterKey;
+    const scrollBehavior = isSameChapter ? 'smooth' : 'instant';
+
+    const executeScroll = (behaviorOverride) => {
+      if (cancelled || userInteracted) return false;
+      const behavior = behaviorOverride || scrollBehavior;
+      const isMobileSplit = isSplitView && window.innerWidth < 768;
+      const container1 = isSplitView ? pane1Ref.current : singlePaneRef.current;
+      const container2 = isSplitView ? pane2Ref.current : null;
+
+      if (params.verse && !isInfoPage) {
         const [startVerse, endVerse] = parseVerseRange(params.verse);
         const targetVerseNum = startVerse || endVerse;
-        const currentChapterVerses = bibleData.filter(
-          obj => Number(obj.b) == params.book && Number(obj.c) == params.chapter
-        );
-        const verseIndex = currentChapterVerses.findIndex(v => Number(v.v) === targetVerseNum);
 
-        if (verseIndex >= 0) {
-          const verseElement1 = itemsRef.current[verseIndex];
-          const verseElement2 = isSplitView && itemsRef2.current ? itemsRef2.current[verseIndex] : null;
-          const isMobileSplit = isSplitView && window.innerWidth < 768;
+        if (!targetVerseNum) {
+          window.scrollTo({ top: 0, behavior });
+          return true;
+        }
 
-          if (lastScrolledKeyRef.current !== currentScrollKey) {
-            let scrolled = false;
+        const el1 = findVerseElement(container1, targetVerseNum);
+        const el2 = isSplitView ? findVerseElement(container2, targetVerseNum) : null;
 
-            if (isMobileSplit) {
-              // On mobile split view, panes have individual scrollbars, so we scroll both.
-              if (verseElement1) {
-                verseElement1.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                scrolled = true;
-              }
-              if (verseElement2) {
-                // Slight delay for the second pane to prevent scrolling conflicts
-                setTimeout(() => {
-                  verseElement2.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                }, 50);
-                scrolled = true;
-              }
-            } else {
-              // On desktop split screen or single view, scrolling either scrolls the window.
-              const targetElement = verseElement1 || verseElement2;
-              if (targetElement) {
-                targetElement.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                scrolled = true;
-              }
+        if (!el1 && !el2) {
+          // Out-of-range or nonexistent verse: scroll to top rather than staying stranded
+          window.scrollTo({ top: 0, behavior });
+          return true;
+        }
+
+        if (isMobileSplit) {
+          programmaticScrollUntilRef.current = Date.now() + 700;
+          resetActivePaneRef.current();
+
+          // Ensure split-view container sits cleanly below sticky header (e.g. Psalms 150 chapters)
+          if (splitContainerRef.current) {
+            const headerHeight = getStickyHeaderHeight();
+            const splitTop = window.scrollY + splitContainerRef.current.getBoundingClientRect().top - headerHeight - 8;
+            window.scrollTo({ top: Math.max(0, splitTop), behavior });
+          }
+
+          if (el1 && container1) {
+            scrollContainerToElement(container1, el1, behavior);
+          }
+          if (el2 && container2) {
+            scrollContainerToElement(container2, el2, behavior);
+          }
+        } else {
+          scrollWindowToElement(el1 || el2, behavior);
+        }
+
+        return true;
+      }
+
+      // No specific verse in URL
+      if (!isInfoPage && String(params.book) === '19') {
+        const firstVerseEl = findVerseElement(container1, 1) || container1?.querySelector('[data-verse-start]');
+        if (firstVerseEl) {
+          if (isMobileSplit) {
+            programmaticScrollUntilRef.current = Date.now() + 700;
+            resetActivePaneRef.current();
+            if (splitContainerRef.current) {
+              const headerHeight = getStickyHeaderHeight();
+              const splitTop = window.scrollY + splitContainerRef.current.getBoundingClientRect().top - headerHeight - 8;
+              window.scrollTo({ top: Math.max(0, splitTop), behavior });
             }
+            if (container1) container1.scrollTo({ top: 0, behavior });
+            if (container2) container2.scrollTo({ top: 0, behavior });
+          } else {
+            scrollWindowToElement(firstVerseEl, behavior);
+          }
+          return true;
+        }
+      }
 
-            if (scrolled) {
-              lastScrolledKeyRef.current = currentScrollKey;
-            }
+      if (isMobileSplit) {
+        programmaticScrollUntilRef.current = Date.now() + 700;
+        resetActivePaneRef.current();
+        if (container1) container1.scrollTo({ top: 0, behavior });
+        if (container2) container2.scrollTo({ top: 0, behavior });
+      }
+      window.scrollTo({ top: 0, behavior });
+      return true;
+    };
+
+    const verifyAlignmentAfterShift = () => {
+      if (cancelled || userInteracted || !params.verse || isInfoPage) return;
+      const [startVerse, endVerse] = parseVerseRange(params.verse);
+      const targetVerseNum = startVerse || endVerse;
+      if (!targetVerseNum) return;
+
+      const isMobileSplit = isSplitView && window.innerWidth < 768;
+      const container1 = isSplitView ? pane1Ref.current : singlePaneRef.current;
+      const container2 = isSplitView ? pane2Ref.current : null;
+      const el1 = findVerseElement(container1, targetVerseNum);
+      const el2 = isSplitView ? findVerseElement(container2, targetVerseNum) : null;
+
+      if (isMobileSplit) {
+        if (el1 && container1) {
+          const target1 = getContainerTargetTop(container1, el1);
+          if (Math.abs(container1.scrollTop - target1) > 8) {
+            programmaticScrollUntilRef.current = Date.now() + 300;
+            resetActivePaneRef.current();
+            container1.scrollTo({ top: target1, behavior: 'instant' });
+          }
+        }
+        if (el2 && container2) {
+          const target2 = getContainerTargetTop(container2, el2);
+          if (Math.abs(container2.scrollTop - target2) > 8) {
+            programmaticScrollUntilRef.current = Date.now() + 300;
+            resetActivePaneRef.current();
+            container2.scrollTo({ top: target2, behavior: 'instant' });
           }
         }
       } else {
-        // Scroll to top if new location
-        if (lastScrolledKeyRef.current !== currentScrollKey) {
-          const firstVerseElement = itemsRef.current[0];
-
-          if (firstVerseElement && params.book == '19') { // for psalms only we need to move to first verse in the chapter
-            firstVerseElement.scrollIntoView({ behavior: 'smooth', block: 'center' });
-          } else {
-            window.scrollTo({ top: 0, behavior: 'smooth' });
-          }
-          lastScrolledKeyRef.current = currentScrollKey;
+        const targetEl = el1 || el2;
+        if (!targetEl) return;
+        const targetY = getWindowTargetY(targetEl);
+        if (Math.abs(window.scrollY - targetY) > 8) {
+          window.scrollTo({ top: targetY, behavior: 'instant' });
         }
       }
     };
 
-    // Use a small timeout to let the browser complete painting and layout
-    const timer = setTimeout(performScroll, 100);
+    const startScrollSequence = (attemptsLeft = 20) => {
+      if (cancelled) return;
 
-    return () => clearTimeout(timer);
+      // If navigating from inside a closing Bootstrap modal (e.g. Settings -> Bookmarks/History),
+      // wait until the modal releases body scroll locking so the scroll isn't dropped.
+      if (isBodyScrollLockedByModal() && attemptsLeft > 0) {
+        modalCheckTimer = setTimeout(() => startScrollSequence(attemptsLeft - 1), 30);
+        return;
+      }
+
+      rafId = requestAnimationFrame(() => {
+        if (cancelled) return;
+        rafId2 = requestAnimationFrame(() => {
+          if (cancelled) return;
+          const didScroll = executeScroll();
+          if (didScroll) {
+            lastScrolledKeyRef.current = scrollKey;
+            prevChapterKeyRef.current = currentChapterKey;
+
+            // Compensate for late layout shifts (web fonts, heading icons, split pane reflow)
+            if (params.verse && !isInfoPage && !isSameChapter) {
+              if (document.fonts && document.fonts.ready) {
+                document.fonts.ready.then(() => {
+                  if (!cancelled && !userInteracted) {
+                    requestAnimationFrame(verifyAlignmentAfterShift);
+                  }
+                });
+              }
+              settleTimer = setTimeout(verifyAlignmentAfterShift, 250);
+            }
+          }
+        });
+      });
+    };
+
+    startScrollSequence();
+
+    return () => {
+      cancelled = true;
+      if (modalCheckTimer) clearTimeout(modalCheckTimer);
+      if (settleTimer) clearTimeout(settleTimer);
+      if (rafId) cancelAnimationFrame(rafId);
+      if (rafId2) cancelAnimationFrame(rafId2);
+      userEvents.forEach(evt => window.removeEventListener(evt, markUserInteracted));
+    };
   }, [
     bibleData,
     bibleData2,
+    titlesData,
     isUserDataLoaded,
-    crossRefData,
+    loadedHeadingsBook,
+    loadedCrossRefsBook,
+    currentBookKey,
+    currentChapterKey,
+    location.key,
     location.pathname,
     params.verse,
     params.book,
@@ -1182,24 +1445,38 @@ function Content({ book, chapter, verse }) {
     let activePane = null; // Tracks which pane the user is interacting with
     let isSyncing = false; // Tracks if a scroll is programmatically triggered
 
-    const setPane1Active = () => { if (!isSyncing) activePane = 1; };
-    const setPane2Active = () => { if (!isSyncing) activePane = 2; };
+    resetActivePaneRef.current = () => {
+      activePane = null;
+    };
+
+    const setPane1Active = () => {
+      if (!isSyncing && Date.now() > programmaticScrollUntilRef.current) activePane = 1;
+    };
+    const setPane2Active = () => {
+      if (!isSyncing && Date.now() > programmaticScrollUntilRef.current) activePane = 2;
+    };
 
     const handleScroll1 = () => {
-      if (activePane !== 1 || window.innerWidth >= 768) return;
+      if (activePane !== 1 || window.innerWidth >= 768 || Date.now() <= programmaticScrollUntilRef.current) return;
+      const maxScroll1 = pane1.scrollHeight - pane1.clientHeight;
+      const maxScroll2 = pane2.scrollHeight - pane2.clientHeight;
+      if (maxScroll1 <= 0 || maxScroll2 <= 0) return;
       isSyncing = true;
-      const pct = pane1.scrollTop / (pane1.scrollHeight - pane1.clientHeight);
-      pane2.scrollTop = pct * (pane2.scrollHeight - pane2.clientHeight);
+      const pct = pane1.scrollTop / maxScroll1;
+      pane2.scrollTop = pct * maxScroll2;
       requestAnimationFrame(() => {
         isSyncing = false;
       });
     };
 
     const handleScroll2 = () => {
-      if (activePane !== 2 || window.innerWidth >= 768) return;
+      if (activePane !== 2 || window.innerWidth >= 768 || Date.now() <= programmaticScrollUntilRef.current) return;
+      const maxScroll1 = pane1.scrollHeight - pane1.clientHeight;
+      const maxScroll2 = pane2.scrollHeight - pane2.clientHeight;
+      if (maxScroll1 <= 0 || maxScroll2 <= 0) return;
       isSyncing = true;
-      const pct = pane2.scrollTop / (pane2.scrollHeight - pane2.clientHeight);
-      pane1.scrollTop = pct * (pane1.scrollHeight - pane1.clientHeight);
+      const pct = pane2.scrollTop / maxScroll2;
+      pane1.scrollTop = pct * maxScroll1;
       requestAnimationFrame(() => {
         isSyncing = false;
       });
@@ -1218,6 +1495,7 @@ function Content({ book, chapter, verse }) {
     pane2.addEventListener('scroll', handleScroll2, { passive: true });
 
     return () => {
+      resetActivePaneRef.current = () => {};
       pane1.removeEventListener('touchstart', setPane1Active);
       pane2.removeEventListener('touchstart', setPane2Active);
       pane1.removeEventListener('mouseenter', setPane1Active);
@@ -1331,7 +1609,7 @@ function Content({ book, chapter, verse }) {
                   <div className="row row-cols-1 justify-content-center">
                     {titleContent}
                     {isSplitView ? (
-                      <div className="split-view-container">
+                      <div className="split-view-container" ref={splitContainerRef}>
                         {/* Desktop Header Row (Hidden on Mobile) */}
                         <div className="split-view-headers-row d-none d-md-flex">
                           <div className="split-view-header-col split-view-header-col-1">
@@ -1365,7 +1643,9 @@ function Content({ book, chapter, verse }) {
                         </div>
                       </div>
                     ) : (
-                      cardsContent
+                      <div ref={singlePaneRef} className="w-100">
+                        {cardsContent}
+                      </div>
                     )}
                     {navigationContent}
                   </div>

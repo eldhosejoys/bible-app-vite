@@ -126,6 +126,11 @@
   transition: all 0.2s ease !important;
 }
 
+.pushdata,
+[data-verse-start] {
+  scroll-margin-top: 84px;
+}
+
 .words-text-card:hover {
   transform: translateY(-1px);
 }

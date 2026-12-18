@@ -1,10 +1,11 @@
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { useState, useEffect, lazy, Suspense } from 'react';
 import Button from 'react-bootstrap/Button';
 import Modal from 'react-bootstrap/Modal';
 import Tab from 'react-bootstrap/Tab';
 import Nav from 'react-bootstrap/Nav';
 import { getTranslation } from '../config/SiteTranslations';
+import { getBible } from '../config/siteConfig';
 import { handleFontSize, handleCompact, getCacheData, getLanguage, setLanguage, getLanguage2, setLanguage2, isSplitViewEnabled, setSplitViewEnabled } from '../config/Utils';
 import { clearHistory, clearAllNotes, clearAllHighlights, clearAllBookmarks, clearAllData, getBookmarks, getNotes, getHighlights, getHistory, countBookmarks, countNotes, countHighlights, countHistory, onVerseStorageChange } from '../config/VerseStorage';
 
@@ -15,6 +16,7 @@ const History = lazy(() => import('../components/History'));
 const Bookmarks = lazy(() => import('../components/Bookmarks'));
 
 function Settings() {
+  const navigate = useNavigate();
   const [showModal, setShowModal] = useState(false);
   const handleCloseModal = () => setShowModal(false);
   const handleShowModal = () => setShowModal(true);
@@ -241,19 +243,18 @@ function Settings() {
   };
 
   const randomVerse = async () => {
-    const a = await getCacheData('cache', "/assets/json/bible.json");
-    if (a) {
-      const randomVerse = a[Math.floor(Math.random() * a.length)];
-      if (randomVerse) {
-        window.history.pushState(null, '', `/${randomVerse.b}/${randomVerse.c}/${randomVerse.v}`);
-        window.dispatchEvent(new Event('popstate'));
-      }
+    const bibleUrl = getBible();
+    const a = await getCacheData('cache', bibleUrl);
+    let targetPath;
+    if (a && a.length > 0) {
+      const pick = a[Math.floor(Math.random() * a.length)];
+      targetPath = pick ? `/${pick.b}/${pick.c}/${pick.v}` : "/43/3/16";
     } else {
       const array = ["/43/3/16", "/23/53/4", "/44/2/22", "/45/3/25", "/45/10/9", "/60/1/21"];
-      window.history.pushState(null, '', array[Math.floor(Math.random() * array.length)]);
-      window.dispatchEvent(new Event('popstate'));
+      targetPath = array[Math.floor(Math.random() * array.length)];
     }
     setShowModal(false);
+    navigate(targetPath);
   };
 
   return (
