@@ -47,6 +47,11 @@ const MemoizedSearchResultItem = React.memo(({ item, index, q, title, onCopy, co
 });
 
 
+const compareVerseOrder = (a, b) =>
+  Number(a.b) - Number(b.b) ||
+  Number(a.c) - Number(b.c) ||
+  Number(a.v) - Number(b.v);
+
 function Search() {
   const params = useParams();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -154,7 +159,8 @@ function Search() {
       .filter(t => t.length > 0);
 
     if (queryTerms.length === 0) {
-      return { exactResults: filteredResults, relatedResults: [], exactCount: filteredResults.length, relatedCount: 0, isMultiWord: false };
+      const sortedExact = [...filteredResults].sort(compareVerseOrder);
+      return { exactResults: sortedExact, relatedResults: [], exactCount: sortedExact.length, relatedCount: 0, isMultiWord: false };
     }
 
     const isMultiWord = queryTerms.length > 1;
@@ -186,6 +192,8 @@ function Search() {
         }
       }
     }
+
+    exact.sort(compareVerseOrder);
 
     return {
       exactResults: exact,
