@@ -1,5 +1,5 @@
 import { Link, useParams, useLocation, useNavigate } from "react-router-dom";
-import { useState, useEffect, useRef, useMemo, React, Fragment } from "react";
+import { useState, useEffect, useLayoutEffect, useRef, useMemo, React, Fragment } from "react";
 import axios from "axios";
 import { siteConfig, getBible, getBibleUrlForLanguage } from "../config/siteConfig";
 import { getTranslation } from '../config/SiteTranslations';
@@ -114,7 +114,7 @@ function isBodyScrollLockedByModal() {
   );
 }
 
-function Content({ book, chapter, verse }) {
+function Content({ book, chapter, verse, onLoadingChange }) {
   let params = { book, chapter, verse };
   const location = useLocation();
   const navigate = useNavigate();
@@ -158,6 +158,17 @@ function Content({ book, chapter, verse }) {
   const currentChapterKey = `${params.book}/${params.chapter}`;
   const currentBookKey = String(params.book);
   const isUserDataLoaded = loadedUserDataKey === currentChapterKey;
+  const isPane1Loading = !((!bibleData || !titlesData) && loadError) && (!bibleData || !titlesData || !isUserDataLoaded);
+  const isPane2Loading = isSplitView && !((!bibleData2 || !titlesData) && loadError2) && (!bibleData2 || !titlesData || !isUserDataLoaded);
+  const isContentLoading = isPane1Loading || isPane2Loading;
+
+  useLayoutEffect(() => {
+    if (!onLoadingChange) return;
+    onLoadingChange(isContentLoading);
+    return () => {
+      onLoadingChange(false);
+    };
+  }, [isContentLoading, onLoadingChange]);
 
   // Optimized O(1) Lookup Maps from chapterUserData
   const userBookmarksMap = useMemo(() => {
@@ -1690,7 +1701,7 @@ function Content({ book, chapter, verse }) {
                         {cardsContent}
                       </div>
                     )}
-                    {navigationContent}
+                    {!isContentLoading && navigationContent}
                   </div>
                 </div>
               </section>

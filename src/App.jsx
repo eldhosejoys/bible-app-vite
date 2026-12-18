@@ -1,5 +1,5 @@
 import './App.css';
-import { lazy, Suspense } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import { Routes, Route } from 'react-router-dom';
 import Index from './components/Index';
 import Header from './include/Header';
@@ -26,6 +26,8 @@ const PageLoader = () => (
 );
 
 function App() {
+    const [hideFooter, setHideFooter] = useState(false);
+
     return (
         <>
             <div className="d-flex flex-column hv-100" style={{ minHeight: "100vh" }}>
@@ -43,12 +45,12 @@ function App() {
                             <Route path='/highlights' element={<Highlights />} />
                             <Route path='/history' element={<History />} />
                             {/* Single flexible route for all book/chapter/verse formats */}
-                            <Route path='/:book/:chapterOrChapterVerse?/:verse?' element={<VerseRoute />} />
+                            <Route path='/:book/:chapterOrChapterVerse?/:verse?' element={<VerseRoute onLoadingChange={setHideFooter} />} />
                             <Route path='*' element={<Error />} status={404} />
                         </Routes>
                     </Suspense>
                 </main>
-                <Footer />
+                {!hideFooter && <Footer />}
             </div>
         </>
     );

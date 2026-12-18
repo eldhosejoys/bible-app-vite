@@ -2,7 +2,7 @@ import { useParams, Navigate } from "react-router-dom";
 import Content from "../components/Content";
 import { bookMap } from "../config/siteConfig";
 
-export default function VerseRoute() {
+export default function VerseRoute({ onLoadingChange }) {
   const { book, chapterOrChapterVerse, verse } = useParams();
 
   // helper to normalize book param
@@ -45,14 +45,14 @@ export default function VerseRoute() {
 
   // --- Render content ---
   if (bookNum && chapterNum && verseNum) {
-    return <Content book={bookNum} chapter={chapterNum} verse={verseNum} />;
+    return <Content book={bookNum} chapter={chapterNum} verse={verseNum} onLoadingChange={onLoadingChange} />;
   }
   if (bookNum && chapterNum) {
-    return <Content book={bookNum} chapter={chapterNum} />;
+    return <Content book={bookNum} chapter={chapterNum} onLoadingChange={onLoadingChange} />;
   }
   if (bookNum) {
     console.log("Rendering book only ", bookNum);
-    return <Content book={bookNum} chapter={1} />;
+    return <Content book={bookNum} chapter={1} onLoadingChange={onLoadingChange} />;
   }
   return null;
 }
