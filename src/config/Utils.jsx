@@ -60,15 +60,37 @@ export const copyToClipBoard = async (copyMe, index, itemsRef, itemsRef2) => {
   }
 }
 
-// Function to add data into cache - now a no-op since service worker handles caching
-// Keeping for backwards compatibility but it does nothing
+const memoryCache = new Map();
+const MAX_MEMORY_CACHE_ENTRIES = 10;
+
+const isLargeBibleJson = (url) =>
+  typeof url === 'string' && /bible\.json(\?|$)/i.test(url);
+
+// Synchronous lookup for small JSON responses already parsed in this session
+export const getMemoryCacheData = (url) => {
+  return memoryCache.get(url) ?? null;
+};
+
+const setMemoryCacheData = (url, data) => {
+  if (!url || data === undefined || data === null || data === false) return;
+  if (isLargeBibleJson(url)) return;
+  if (memoryCache.size >= MAX_MEMORY_CACHE_ENTRIES && !memoryCache.has(url)) {
+    const firstKey = memoryCache.keys().next().value;
+    memoryCache.delete(firstKey);
+  }
+  memoryCache.set(url, data);
+};
+
+// Function to add data into cache - stores small JSON in memory; service worker handles persistent caching
 export const addDataIntoCache = (cacheName, url, response) => {
-  // Service worker handles all caching now via fetch event
+  setMemoryCacheData(url, response);
   // This function is kept for backwards compatibility but does nothing
 }
 
-// Function to get cache data - searches all caches for the URL
+// Function to get cache data - checks in-memory cache first, then Cache API
 export const getCacheData = async (cacheName, url) => {
+  const memCached = getMemoryCacheData(url);
+  if (memCached) { return memCached }
   if (typeof window === 'undefined' || !('caches' in window)) {
     console.warn('Cache API not available');
     return false;
@@ -77,7 +99,9 @@ export const getCacheData = async (cacheName, url) => {
   // Try to find the response in any cache (service worker uses versioned cache names)
   const cachedResponse = await caches.match(url);
   if (!cachedResponse || !cachedResponse.ok) { return false }
-  return await cachedResponse.json();
+  const data = await cachedResponse.json();
+  setMemoryCacheData(url, data);
+  return data;
 }
 
 export const speakcontent = async (chap, verse, itemsRef, itemsRef2, itemsRef3, index, grouped = false) => {

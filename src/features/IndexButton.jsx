@@ -57,7 +57,7 @@ function IndexButton() {
           .get(siteConfig().titleurl)
           .then(function (response) {
             biblechapters(response.data);
-            addDataIntoCache('cache', siteConfig().titleurl, response);
+            addDataIntoCache('cache', siteConfig().titleurl, response.data);
           })
           .catch(function (error) {
             console.log(error);

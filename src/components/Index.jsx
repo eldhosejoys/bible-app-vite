@@ -1,65 +1,68 @@
 import { Link } from "react-router-dom";
-import { useState, useEffect, useRef, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback, useMemo } from "react";
 import axios from "axios";
-import { siteConfig, getBible } from "../config/siteConfig";
-import { getCacheData, addDataIntoCache, getLanguage } from '../config/Utils';
+import { siteConfig } from "../config/siteConfig";
+import { getCacheData, getMemoryCacheData, addDataIntoCache, getLanguage } from '../config/Utils';
 import { getTranslation } from '../config/SiteTranslations';
 import Topdown from "../features/Topdown";
 
 function Index() {
-  const [bibleData, setBibleData] = useState([]);
-  const [isLoading, setIsLoading] = useState(true);
-  const itemsRef = useRef([]);
+  const titleUrl = siteConfig().titleurl;
+  const [bibleData, setBibleData] = useState(() => getMemoryCacheData(titleUrl) || []);
+  const [isLoading, setIsLoading] = useState(() => !getMemoryCacheData(titleUrl));
+  const [expandedBooks, setExpandedBooks] = useState({});
 
-  // The collapse function is wrapped in useCallback to prevent it from being recreated on each render.
-  const collapse = useCallback((a) => {
-    const element = itemsRef.current[a];
-    if (element) {
-      element.style.display = element.style.display === 'none' ? '' : 'none';
-    }
+  // Toggle chapter grid rendering lazily per book so initial mount stays lightweight.
+  const collapse = useCallback((bookNum) => {
+    setExpandedBooks((prev) => ({ ...prev, [bookNum]: !prev[bookNum] }));
   }, []);
 
-  // useEffect hook to fetch all necessary data in parallel.
   useEffect(() => {
     window.speechSynthesis.cancel();
-    setIsLoading(true);
+    document.title = getTranslation().siteTitle;
 
-    // This function fetches data from a URL, checks the cache first, and then caches the new data.
-    const fetchData = async (cacheKey, url) => {
-      const cachedData = await getCacheData('cache', cacheKey);
-      if (cachedData) {
-        return cachedData;
-      }
-      try {
-        const response = await axios.get(url);
-        addDataIntoCache('cache', cacheKey, response.data);
-        return response.data;
-      } catch (error) {
-        console.error("Error fetching data for:", url, error);
-        return null; // Return null on error
-      }
-    };
-
-    const loadAllData = async () => {
-      const [titles, bibleContent] = await Promise.all([
-        fetchData(siteConfig().titleurl, siteConfig().titleurl),
-        fetchData(getBible(), getBible())
-      ]);
-
-      if (titles) {
-        document.title = getTranslation().siteTitle;
-        setBibleData(titles);
-      }
-
+    const memCached = getMemoryCacheData(titleUrl);
+    if (memCached) {
+      setBibleData(memCached);
       setIsLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+
+    const loadTitles = async () => {
+      const cachedData = await getCacheData('cache', titleUrl);
+      if (cachedData) {
+        if (!cancelled) {
+          setBibleData(cachedData);
+          setIsLoading(false);
+        }
+        return;
+      }
+
+      try {
+        const response = await axios.get(titleUrl);
+        addDataIntoCache('cache', titleUrl, response.data);
+        if (!cancelled && response.data) {
+          setBibleData(response.data);
+        }
+      } catch (error) {
+        console.error("Error fetching data for:", titleUrl, error);
+      } finally {
+        if (!cancelled) {
+          setIsLoading(false);
+        }
+      }
     };
 
-    loadAllData();
+    loadTitles();
 
-  }, []);
+    return () => {
+      cancelled = true;
+    };
+  }, [titleUrl]);
 
-  // useMemo will only re-calculate the `cards` when `bibleData` changes.
-  // This avoids expensive re-rendering on every component update.
+  // useMemo will only re-calculate the `cards` when data or expansion state changes.
   const cards = useMemo(() => {
     if (isLoading) {
       return (
@@ -90,19 +93,17 @@ function Index() {
               <img src="/assets/images/date.png" alt={getTranslation().writtendate} height="28px" /> {book[h_d]}
             </div>
 
-            <div
-              style={{ display: "none" }}
-              ref={el => itemsRef.current[book.n] = el}
-              className="row row-cols-auto mt-3 justify-content-center"
-            >
-              {Array.from({ length: book.c }, (_, i) => i + 1).map((chapter) => (
-                <div className="numberbox" key={chapter}>
-                  <Link className="link-dark small text-decoration-none" to={`/${book.n}/${chapter}`}>
-                    <div className="col numberbox">{chapter}</div>
-                  </Link>
-                </div>
-              ))}
-            </div>
+            {expandedBooks[book.n] && (
+              <div className="row row-cols-auto mt-3 justify-content-center">
+                {Array.from({ length: book.c }, (_, i) => i + 1).map((chapter) => (
+                  <div className="numberbox" key={chapter}>
+                    <Link className="link-dark small text-decoration-none" to={`/${book.n}/${chapter}`}>
+                      <div className="col numberbox">{chapter}</div>
+                    </Link>
+                  </div>
+                ))}
+              </div>
+            )}
 
             <div style={{ position: "relative", marginBottom: "-35px" }} className="mt-3 arrowbutton">
               <span onClick={() => collapse(book.n)} className="btn border bg-body rounded-circle fw-bold arrowbutton" style={{ color: "#0d6efd" }}>
@@ -114,7 +115,7 @@ function Index() {
         </div>
       </div>
     ));
-  }, [isLoading, bibleData, collapse]); // Dependencies for the useMemo hook
+  }, [isLoading, bibleData, expandedBooks, collapse]); // Dependencies for the useMemo hook
 
   return (
     <>
