@@ -81,7 +81,7 @@ function Notes({ inModal = false, onNavigate }) {
     };
 
     const getVerseText = (note) => {
-        if (!bibleData) return "Loading...";
+        if (!bibleData) return isLoading ? "Loading..." : "Verse text unavailable offline.";
         try {
             const details = getNoteDetails(note);
             const verses = bibleData.filter(v =>

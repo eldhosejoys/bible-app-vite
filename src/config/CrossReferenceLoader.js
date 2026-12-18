@@ -73,7 +73,10 @@ const loadData = async () => {
 
     } catch (error) {
         console.error("Failed to load cross references:", error);
-        parsedCrossReferences = new Map(); // Fallback to empty to prevent infinite loading
+        // Reset state so subsequent requests can retry once back online
+        parsedCrossReferences = null;
+        loadPromise = null;
+        throw error;
     }
 };
 

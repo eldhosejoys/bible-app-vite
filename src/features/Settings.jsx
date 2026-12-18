@@ -6,7 +6,7 @@ import Tab from 'react-bootstrap/Tab';
 import Nav from 'react-bootstrap/Nav';
 import { getTranslation } from '../config/SiteTranslations';
 import { getBible } from '../config/siteConfig';
-import { handleFontSize, handleCompact, getCacheData, getLanguage, setLanguage, getLanguage2, setLanguage2, isSplitViewEnabled, setSplitViewEnabled } from '../config/Utils';
+import { handleFontSize, handleCompact, getCacheData, clearAppCaches, getLanguage, setLanguage, getLanguage2, setLanguage2, isSplitViewEnabled, setSplitViewEnabled } from '../config/Utils';
 import { clearHistory, clearAllNotes, clearAllHighlights, clearAllBookmarks, clearAllData, getBookmarks, getNotes, getHighlights, getHistory, countBookmarks, countNotes, countHighlights, countHistory, onVerseStorageChange } from '../config/VerseStorage';
 
 // Lazy load nested modal lists to support modular code-splitting
@@ -214,8 +214,7 @@ function Settings() {
         message = 'Reset entire application? This will clear all data including downloaded content and settings.';
         action = async () => {
           await clearAllData(); // Clear IndexedDB
-          await caches.delete('cache');
-          await caches.delete('content');
+          await clearAppCaches(); // Clear all bible-app-* caches and unregister SW
           localStorage.clear();
           return { success: true };
         };

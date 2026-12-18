@@ -83,7 +83,7 @@ function Bookmarks({ inModal = false, onNavigate }) {
     };
 
     const getVerseText = (bookmark) => {
-        if (!bibleData) return "Loading...";
+        if (!bibleData) return isLoading ? "Loading..." : "Verse text unavailable offline.";
         try {
             const details = getBookmarkDetails(bookmark);
             const verses = bibleData.filter(v =>

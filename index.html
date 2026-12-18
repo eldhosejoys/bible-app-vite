@@ -20,16 +20,66 @@
   <script>
     if ("serviceWorker" in navigator) {
       window.addEventListener("load", function () {
-        navigator.serviceWorker.register("/sw.js").then(
+        var UPDATE_INTERVAL_MS = 6 * 60 * 60 * 1000; // 6 hours
+        var MIN_CHECK_GAP_MS = 15 * 60 * 1000;       // 15 minutes
+        var lastUpdateCheck = Date.now();
+
+        function checkForUpdate(registration, force) {
+          if (!navigator.onLine) return;
+          var now = Date.now();
+          if (!force && now - lastUpdateCheck < MIN_CHECK_GAP_MS) return;
+          lastUpdateCheck = now;
+          registration.update().catch(function () {});
+        }
+
+        navigator.serviceWorker.register("/sw.js", { updateViaCache: "none" }).then(
           function (registration) {
-            console.log("ServiceWorker registration successful with scope: ", registration.scope);
+            checkForUpdate(registration, true);
+
+            // Re-check when user returns to the app or reconnects
+            document.addEventListener("visibilitychange", function () {
+              if (document.visibilityState === "visible") {
+                checkForUpdate(registration, false);
+              }
+            });
+            window.addEventListener("online", function () {
+              checkForUpdate(registration, true);
+            });
+            setInterval(function () {
+              checkForUpdate(registration, true);
+            }, UPDATE_INTERVAL_MS);
           },
           function (err) {
             console.log("ServiceWorker registration failed: ", err);
           }
         );
+
+        // Request persistent storage to reduce browser cache eviction over time
+        if (navigator.storage && navigator.storage.persist) {
+          navigator.storage.persisted().then(function (persisted) {
+            if (!persisted) {
+              navigator.storage.persist().catch(function () {});
+            }
+          }).catch(function () {});
+        }
       });
     }
+
+    // Recover cleanly once if a long-lived tab hits a pruned dynamic import chunk while online
+    window.addEventListener("load", function () {
+      try { sessionStorage.removeItem("vite-preload-retry"); } catch (e) {}
+    });
+    window.addEventListener("vite:preloadError", function (event) {
+      if (!navigator.onLine) return;
+      try {
+        var key = "vite-preload-retry";
+        if (!sessionStorage.getItem(key)) {
+          sessionStorage.setItem(key, "1");
+          event.preventDefault();
+          window.location.reload();
+        }
+      } catch (e) {}
+    });
   </script>
 </head>
 

@@ -151,6 +151,9 @@ function Content({ book, chapter, verse }) {
   const [loadedHeadingsBook, setLoadedHeadingsBook] = useState(null);
   const [loadedCrossRefsBook, setLoadedCrossRefsBook] = useState(null);
   const [settingsTick, setSettingsTick] = useState(0);
+  const [loadError, setLoadError] = useState(false);
+  const [loadError2, setLoadError2] = useState(false);
+  const [retryTick, setRetryTick] = useState(0);
 
   const currentChapterKey = `${params.book}/${params.chapter}`;
   const currentBookKey = String(params.book);
@@ -447,6 +450,8 @@ function Content({ book, chapter, verse }) {
     const chapterChanged = loadedChapterRef.current !== String(params.chapter);
 
     // Reset data states only when strictly necessary to avoid flickering
+    setLoadError(false);
+    setLoadError2(false);
     if (bibleUrlChanged) {
       setBibleData(null);
     }
@@ -467,7 +472,11 @@ function Content({ book, chapter, verse }) {
         if (!titlesData) {
           tasks.push(
             getAllTitles().then(titles => {
-              if (!cancelled && titles) setTitlesData(titles);
+              if (!cancelled && titles) {
+                setTitlesData(titles);
+              } else if (!cancelled) {
+                setLoadError(true);
+              }
             })
           );
         }
@@ -489,6 +498,13 @@ function Content({ book, chapter, verse }) {
                   addDataIntoCache('cache', currentBibleUrl, bible);
                   loadedBibleUrlRef.current = currentBibleUrl;
                   setBibleData(bible);
+                } else if (!cancelled) {
+                  setLoadError(true);
+                }
+              })
+              .catch(() => {
+                if (!cancelled) {
+                  setLoadError(true);
                 }
               })
           );
@@ -504,6 +520,13 @@ function Content({ book, chapter, verse }) {
                     addDataIntoCache('cache', currentBibleUrl2, bible2);
                     loadedBibleUrl2Ref.current = currentBibleUrl2;
                     setBibleData2(bible2);
+                  } else if (!cancelled) {
+                    setLoadError2(true);
+                  }
+                })
+                .catch(() => {
+                  if (!cancelled) {
+                    setLoadError2(true);
                   }
                 })
             );
@@ -571,7 +594,7 @@ function Content({ book, chapter, verse }) {
     return () => {
       cancelled = true;
     };
-  }, [location, settingsTick]);
+  }, [location, settingsTick, retryTick]);
 
   // Effect to manage document title and active chapter name side effects
   useEffect(() => {
@@ -773,6 +796,26 @@ function Content({ book, chapter, verse }) {
 
   // --- UI RENDERING useMemo (cardsContent)  // --- UI RENDERING HELPER (Bilingual support) ---
   const renderCards = (currentBibleData, paneLang, isSecondPane) => {
+    const hasPaneError = isSecondPane ? loadError2 : loadError;
+    if ((!currentBibleData || !titlesData) && hasPaneError) {
+      return [
+        <div key="offline-error" className="text-center w-100 my-5 px-3">
+          <p className="text-secondary mb-3">
+            {paneLang === 'Malayalam'
+              ? 'ഈ ഉള്ളടക്കം ഇപ്പോൾ ലോഡ് ചെയ്യാനായില്ല. ഇന്റർനെറ്റ് കണക്ഷൻ പരിശോധിച്ച് വീണ്ടും ശ്രമിക്കുക.'
+              : `${paneLang} Bible isn't cached offline yet. Please connect to the internet and try again.`}
+          </p>
+          <button
+            type="button"
+            className="btn btn-primary btn-sm rounded-pill px-4"
+            onClick={() => setRetryTick(t => t + 1)}
+          >
+            {paneLang === 'Malayalam' ? 'വീണ്ടും ശ്രമിക്കുക' : 'Retry'}
+          </button>
+        </div>
+      ];
+    }
+
     // Return early if essential data isn't loaded yet
     if (!currentBibleData || !titlesData || !isUserDataLoaded) {
       return [
@@ -1167,12 +1210,12 @@ function Content({ book, chapter, verse }) {
 
   const cardsContent = useMemo(() => {
     return renderCards(bibleData, getLanguage() || 'Malayalam', false);
-  }, [bibleData, titlesData, headingsData, crossRefData, introData, activeCrossReference, location, expandedReferences, selectedVerses, chapterUserData, isUserDataLoaded, currentTheme, settingsTick, verseReferencesToggledOn, userBookmarksMap, userNotesMap, userHighlightsMap]);
+  }, [bibleData, titlesData, headingsData, crossRefData, introData, activeCrossReference, location, expandedReferences, selectedVerses, chapterUserData, isUserDataLoaded, currentTheme, settingsTick, verseReferencesToggledOn, userBookmarksMap, userNotesMap, userHighlightsMap, loadError]);
 
   const cardsContent2 = useMemo(() => {
     if (!isSplitView) return null;
     return renderCards(bibleData2, getLanguage2(), true);
-  }, [isSplitView, bibleData2, titlesData, headingsData, crossRefData, introData, activeCrossReference, location, expandedReferences, selectedVerses, chapterUserData, isUserDataLoaded, currentTheme, settingsTick, verseReferencesToggledOn, userBookmarksMap, userNotesMap, userHighlightsMap]);
+  }, [isSplitView, bibleData2, titlesData, headingsData, crossRefData, introData, activeCrossReference, location, expandedReferences, selectedVerses, chapterUserData, isUserDataLoaded, currentTheme, settingsTick, verseReferencesToggledOn, userBookmarksMap, userNotesMap, userHighlightsMap, loadError2]);
 
   // Separate effect for History logging to avoid re-logging on local state updates
   useEffect(() => {

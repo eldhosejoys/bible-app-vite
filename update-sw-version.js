@@ -5,21 +5,19 @@ import { fileURLToPath } from 'url';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const swPath = path.join(__dirname, 'public', 'sw.js');
+const swDistPath = path.join(__dirname, 'dist', 'sw.js');
 
-// Read the service worker file
-let swContent = fs.readFileSync(swPath, 'utf-8');
+if (!fs.existsSync(swDistPath)) {
+  console.log('ℹ️ dist/sw.js not found yet; inject-assets-to-sw.js will stamp CACHE_VERSION during build.');
+  process.exit(0);
+}
 
-// Generate version based on timestamp (e.g., "v1736409600000")
+let swContent = fs.readFileSync(swDistPath, 'utf-8');
 const newVersion = `v${Date.now()}`;
-
-// Replace the version line
 swContent = swContent.replace(
-    /const CACHE_VERSION = "[^"]+";/,
-    `const CACHE_VERSION = "${newVersion}";`
+  /const CACHE_VERSION = "[^"]+";/,
+  `const CACHE_VERSION = "${newVersion}";`
 );
 
-// Write back
-fs.writeFileSync(swPath, swContent, 'utf-8');
-
-console.log(`✅ Updated service worker cache version to: ${newVersion}`);
+fs.writeFileSync(swDistPath, swContent, 'utf-8');
+console.log(`✅ Updated dist/sw.js cache version to: ${newVersion}`);

@@ -90,7 +90,7 @@ function Highlights({ inModal = false, onNavigate }) {
     };
 
     const getVerseText = (highlight) => {
-        if (!bibleData) return "Loading...";
+        if (!bibleData) return isLoading ? "Loading..." : "Verse text unavailable offline.";
         try {
             const details = getHighlightDetails(highlight);
             const verses = bibleData.filter(v =>

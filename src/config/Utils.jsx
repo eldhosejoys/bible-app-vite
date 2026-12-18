@@ -63,6 +63,15 @@ export const copyToClipBoard = async (copyMe, index, itemsRef, itemsRef2) => {
 const memoryCache = new Map();
 const MAX_MEMORY_CACHE_ENTRIES = 10;
 
+// Drop in-memory copies when the service worker silently refreshes a cached file
+if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+  navigator.serviceWorker.addEventListener('message', (event) => {
+    if (event.data && event.data.type === 'CACHE_UPDATED' && event.data.url) {
+      memoryCache.delete(event.data.url);
+    }
+  });
+}
+
 const isLargeBibleJson = (url) =>
   typeof url === 'string' && /bible\.json(\?|$)/i.test(url);
 
@@ -81,13 +90,49 @@ const setMemoryCacheData = (url, data) => {
   memoryCache.set(url, data);
 };
 
+// Evict a single corrupt entry from app caches so the caller can refetch cleanly
+const deleteCacheEntry = async (url) => {
+  memoryCache.delete(url);
+  if (typeof window === 'undefined' || !('caches' in window)) return;
+  try {
+    const cacheNames = await caches.keys();
+    await Promise.all(
+      cacheNames
+        .filter((name) => name.startsWith('bible-app-') || name === 'cache' || name === 'content')
+        .map(async (name) => {
+          const cache = await caches.open(name);
+          await cache.delete(url);
+        })
+    );
+  } catch (err) {
+    console.warn('Failed to evict corrupt cache entry:', url, err);
+  }
+};
+
+// Delete all app caches (used by Settings "Reset entire application")
+export const clearAppCaches = async () => {
+  memoryCache.clear();
+  if (typeof window !== 'undefined' && 'caches' in window) {
+    const cacheNames = await caches.keys();
+    await Promise.all(
+      cacheNames
+        .filter((name) => name.startsWith('bible-app-') || name === 'cache' || name === 'content')
+        .map((name) => caches.delete(name))
+    );
+  }
+  if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+    const registrations = await navigator.serviceWorker.getRegistrations();
+    await Promise.all(registrations.map((reg) => reg.unregister()));
+  }
+};
+
 // Function to add data into cache - stores small JSON in memory; service worker handles persistent caching
 export const addDataIntoCache = (cacheName, url, response) => {
   setMemoryCacheData(url, response);
-  // This function is kept for backwards compatibility but does nothing
+  // This function is kept for backwards compatibility
 }
 
-// Function to get cache data - checks in-memory cache first, then Cache API
+// Function to get cache data - checks in-memory cache first, then Cache API with corruption guard
 export const getCacheData = async (cacheName, url) => {
   const memCached = getMemoryCacheData(url);
   if (memCached) { return memCached }
@@ -96,12 +141,24 @@ export const getCacheData = async (cacheName, url) => {
     return false;
   }
 
-  // Try to find the response in any cache (service worker uses versioned cache names)
-  const cachedResponse = await caches.match(url);
-  if (!cachedResponse || !cachedResponse.ok) { return false }
-  const data = await cachedResponse.json();
-  setMemoryCacheData(url, data);
-  return data;
+  try {
+    const cachedResponse = await caches.match(url);
+    if (!cachedResponse || !cachedResponse.ok) { return false }
+
+    const contentType = (cachedResponse.headers.get('content-type') || '').toLowerCase();
+    if (contentType.includes('text/html')) {
+      await deleteCacheEntry(url);
+      return false;
+    }
+
+    const data = await cachedResponse.json();
+    setMemoryCacheData(url, data);
+    return data;
+  } catch (err) {
+    console.warn('Corrupt or unreadable cache entry, evicting:', url, err);
+    await deleteCacheEntry(url);
+    return false;
+  }
 }
 
 export const speakcontent = async (chap, verse, itemsRef, itemsRef2, itemsRef3, index, grouped = false) => {

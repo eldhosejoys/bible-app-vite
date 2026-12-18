@@ -63,6 +63,8 @@ function Search() {
   const [bibleData, setBibleData] = useState([]);
   const [titleData, setTitleData] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
+  const [retryTick, setRetryTick] = useState(0);
   const [copyStates, setCopyStates] = useState({}); // Track copy button states
   const [selectedItems, setSelectedItems] = useState([]); // Track selected verses
 
@@ -102,6 +104,7 @@ function Search() {
   useEffect(() => {
     window.speechSynthesis.cancel();
     setIsLoading(true);
+    setLoadError(false);
     window.scrollTo({ top: 0, behavior: 'smooth' });
 
     const fetchData = async () => {
@@ -125,14 +128,14 @@ function Search() {
 
       } catch (error) {
         console.error("Failed to fetch data:", error);
-        // Optionally set an error state here
+        setLoadError(true);
       } finally {
         setIsLoading(false);
       }
     };
 
     fetchData();
-  }, [location]); // This effect re-runs only when the URL location changes.
+  }, [location, retryTick]); // This effect re-runs only when the URL location changes or retry is clicked.
 
   const currentLang = getLanguage() || 'Malayalam';
 
@@ -508,6 +511,21 @@ function Search() {
                     {isLoading ? (
                       <div className="spinner-grow text-center" role="status">
                         <span className="visually-hidden">Loading...</span>
+                      </div>
+                    ) : loadError ? (
+                      <div className="text-center my-4 py-4">
+                        <p className="text-secondary mb-3">
+                          {isMalayalam
+                            ? 'ഇന്റർനെറ്റ് കണക്ഷൻ ഇല്ലാത്തതിനാൽ ഡാറ്റ ലോഡ് ചെയ്യാനായില്ല. ദയവായി വീണ്ടും ശ്രമിക്കുക.'
+                            : `${currentLang} Bible isn't cached offline yet. Please connect to the internet and try again.`}
+                        </p>
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-sm rounded-pill px-4"
+                          onClick={() => setRetryTick(t => t + 1)}
+                        >
+                          {isMalayalam ? 'വീണ്ടും ശ്രമിക്കുക' : 'Retry'}
+                        </button>
                       </div>
                     ) : (
                       <>

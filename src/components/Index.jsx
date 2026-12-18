@@ -10,6 +10,8 @@ function Index() {
   const titleUrl = siteConfig().titleurl;
   const [bibleData, setBibleData] = useState(() => getMemoryCacheData(titleUrl) || []);
   const [isLoading, setIsLoading] = useState(() => !getMemoryCacheData(titleUrl));
+  const [loadError, setLoadError] = useState(false);
+  const [retryTick, setRetryTick] = useState(0);
   const [expandedBooks, setExpandedBooks] = useState({});
 
   // Toggle chapter grid rendering lazily per book so initial mount stays lightweight.
@@ -29,6 +31,7 @@ function Index() {
     }
 
     let cancelled = false;
+    setLoadError(false);
 
     const loadTitles = async () => {
       const cachedData = await getCacheData('cache', titleUrl);
@@ -48,6 +51,9 @@ function Index() {
         }
       } catch (error) {
         console.error("Error fetching data for:", titleUrl, error);
+        if (!cancelled) {
+          setLoadError(true);
+        }
       } finally {
         if (!cancelled) {
           setIsLoading(false);
@@ -60,7 +66,7 @@ function Index() {
     return () => {
       cancelled = true;
     };
-  }, [titleUrl]);
+  }, [titleUrl, retryTick]);
 
   // useMemo will only re-calculate the `cards` when data or expansion state changes.
   const cards = useMemo(() => {
@@ -68,6 +74,26 @@ function Index() {
       return (
         <div className="spinner-grow text-center" role="status">
           <span className="visually-hidden">Loading...</span>
+        </div>
+      );
+    }
+
+    if (loadError && bibleData.length === 0) {
+      return (
+        <div className="col-12 text-center my-5 px-3">
+          <p className="text-secondary mb-3">
+            Could not load book list while offline. Please connect to the internet and try again.
+          </p>
+          <button
+            type="button"
+            className="btn btn-primary btn-sm rounded-pill px-4"
+            onClick={() => {
+              setIsLoading(true);
+              setRetryTick((t) => t + 1);
+            }}
+          >
+            Retry
+          </button>
         </div>
       );
     }
@@ -115,7 +141,7 @@ function Index() {
         </div>
       </div>
     ));
-  }, [isLoading, bibleData, expandedBooks, collapse]); // Dependencies for the useMemo hook
+  }, [isLoading, loadError, bibleData, expandedBooks, collapse]); // Dependencies for the useMemo hook
 
   return (
     <>
