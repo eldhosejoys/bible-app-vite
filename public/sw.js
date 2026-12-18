@@ -77,14 +77,16 @@ function isValidResponseForUrl(response, pathname) {
   return true;
 }
 
-function stampResponse(response, timestamp = Date.now()) {
+async function stampResponse(response, timestamp = Date.now()) {
+  // Materialize the full decoded body before calling cache.put() so overwriting
+  // the same cache key never races with reading its old stream, and Content-Length is accurate.
+  const blob = await response.blob();
   const headers = new Headers(response.headers);
-  // fetch() yields a decoded body stream; drop encoding/length headers to prevent mismatch
   headers.delete("content-encoding");
-  headers.delete("content-length");
+  headers.set("content-length", String(blob.size));
   headers.set(CACHED_AT_HEADER, String(timestamp));
 
-  return new Response(response.body, {
+  return new Response(blob, {
     status: response.status,
     statusText: response.statusText,
     headers,
@@ -153,7 +155,14 @@ async function fetchAndCache(cache, url, { cacheMode = "reload", required = fals
     }
     return false;
   }
-  await cache.put(url, stampResponse(response));
+  const stamped = await stampResponse(response);
+  if (Number(stamped.headers.get("content-length")) === 0) {
+    if (required) {
+      throw new Error(`Empty response while caching ${url}`);
+    }
+    return false;
+  }
+  await cache.put(url, stamped);
   return true;
 }
 
@@ -176,14 +185,18 @@ async function revalidateInBackground(cacheName, cacheKey, cachedResponse) {
 
       if (response.status === 304) {
         // Unchanged on server: refresh timestamp without re-downloading body
-        await cache.put(cacheKey, stampResponse(cachedResponse.clone(), Date.now()));
+        const stamped = await stampResponse(cachedResponse, Date.now());
+        await cache.put(cacheKey, stamped);
         return;
       }
 
       if (isValidResponseForUrl(response, cacheKey)) {
-        await cache.put(cacheKey, stampResponse(response, Date.now()));
-        if (/\.(json|txt)$/i.test(cacheKey)) {
-          await notifyClients({ type: "CACHE_UPDATED", url: cacheKey });
+        const stamped = await stampResponse(response, Date.now());
+        if (Number(stamped.headers.get("content-length")) > 0) {
+          await cache.put(cacheKey, stamped);
+          if (/\.(json|txt)$/i.test(cacheKey)) {
+            await notifyClients({ type: "CACHE_UPDATED", url: cacheKey });
+          }
         }
       }
     } catch {
@@ -216,7 +229,11 @@ async function handleNavigationRequest(event, requestPath) {
     if (response.ok && contentType.includes("text/html") && (requestPath === "/" || requestPath === "/index.html")) {
       const copy = response.clone();
       event.waitUntil(
-        caches.open(SHELL_CACHE).then((cache) => cache.put("/", stampResponse(copy)))
+        (async () => {
+          const cache = await caches.open(SHELL_CACHE);
+          const stamped = await stampResponse(copy);
+          await cache.put("/", stamped);
+        })()
       );
     }
 
@@ -252,7 +269,10 @@ async function handleHashedAsset(event, requestPath) {
   if (cached) {
     // Refresh access timestamp periodically so active chunks aren't pruned
     if (isExpired(cached, DATA_MAX_AGE_MS)) {
-      event.waitUntil(cache.put(requestPath, stampResponse(cached.clone(), Date.now())));
+      const copy = cached.clone();
+      event.waitUntil(
+        stampResponse(copy, Date.now()).then((stamped) => cache.put(requestPath, stamped))
+      );
     }
     return cached;
   }
@@ -260,7 +280,9 @@ async function handleHashedAsset(event, requestPath) {
   const response = await fetch(event.request);
   if (isValidResponseForUrl(response, requestPath)) {
     const copy = response.clone();
-    event.waitUntil(cache.put(requestPath, stampResponse(copy)));
+    event.waitUntil(
+      stampResponse(copy).then((stamped) => cache.put(requestPath, stamped))
+    );
   }
   return response;
 }
@@ -282,7 +304,9 @@ async function handleCachedDataOrStatic(event, requestPath, cacheName) {
     const response = await fetch(event.request);
     if (isValidResponseForUrl(response, requestPath)) {
       const copy = response.clone();
-      event.waitUntil(cache.put(requestPath, stampResponse(copy)));
+      event.waitUntil(
+        stampResponse(copy).then((stamped) => cache.put(requestPath, stamped))
+      );
     }
     return response;
   } catch {
@@ -304,13 +328,16 @@ self.addEventListener("install", (event) => {
         )
       );
 
-      // 2. Content-hashed build assets (reuse existing identical chunk hash if present)
+      // 2. Content-hashed build assets (reuse existing non-empty chunk hash if present)
       await Promise.all(
         BUILD_ASSET_URLS.map(async (url) => {
           const existing = await assetsCache.match(url);
           if (existing && isValidResponseForUrl(existing, url)) {
-            await assetsCache.put(url, stampResponse(existing.clone(), Date.now()));
-            return;
+            const stamped = await stampResponse(existing, Date.now());
+            if (Number(stamped.headers.get("content-length")) > 0) {
+              await assetsCache.put(url, stamped);
+              return;
+            }
           }
           await fetchAndCache(assetsCache, url, { cacheMode: "default", required: true });
         })
@@ -327,7 +354,10 @@ self.addEventListener("install", (event) => {
           }
           const previous = await findInOldShellCaches(url);
           if (previous) {
-            await shellCache.put(url, stampResponse(previous, 0)); // mark expired so it revalidates online
+            const stamped = await stampResponse(previous, 0); // mark expired so it revalidates online
+            if (Number(stamped.headers.get("content-length")) > 0) {
+              await shellCache.put(url, stamped);
+            }
           }
         })
       );
