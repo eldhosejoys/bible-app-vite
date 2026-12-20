@@ -26,6 +26,7 @@ import CrossReferenceVerse from "./CrossReferenceVerse";
 import VerseActionToolbar from "./VerseActionToolbar";
 import GlobalNoteTooltip from "./GlobalNoteTooltip";
 import NoteEditor from "./NoteEditor";
+import AiSummaryCard from "./AiSummaryCard";
 import './Content.css';
 
 // Helper function to parse verse parameter like "4" or "4-7" (handles whitespace and reversed ranges)
@@ -145,6 +146,8 @@ function Content({ book, chapter, verse, onLoadingChange }) {
 
   // Note tooltip state (for quick preview - rendered at top level)
   const [hoverNoteTooltip, setHoverNoteTooltip] = useState(null); // { note, x, y }
+  const [aiSummary, setAiSummary] = useState(null); // { rect } when AI summary card is open
+  const [isOnline, setIsOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true));
 
   const [chapterUserData, setChapterUserData] = useState({ bookmarks: [], notes: [], highlights: [] });
   const [loadedUserDataKey, setLoadedUserDataKey] = useState(null);
@@ -280,10 +283,20 @@ function Content({ book, chapter, verse, onLoadingChange }) {
     };
     window.addEventListener('settingsChange', handleSettingsChange);
 
+    const handleOnline = () => setIsOnline(true);
+    const handleOffline = () => {
+      setIsOnline(false);
+      setAiSummary(null);
+    };
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+
     return () => {
       window.removeEventListener('storage', handleThemeChange);
       window.removeEventListener('themeChange', handleThemeChange);
       window.removeEventListener('settingsChange', handleSettingsChange);
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
     };
   }, []);
 
@@ -297,6 +310,7 @@ function Content({ book, chapter, verse, onLoadingChange }) {
 
   // Toggle verse selection
   const handleVerseSelect = (verseNum) => {
+    setAiSummary(null);
     setSelectedVerses(prev => {
       if (prev.includes(verseNum)) {
         const newSelection = prev.filter(v => v !== verseNum);
@@ -313,6 +327,7 @@ function Content({ book, chapter, verse, onLoadingChange }) {
 
   // Toggle selection for a range of verses (for grouped cards)
   const handleVerseSelectRange = (start, end) => {
+    setAiSummary(null);
     const range = [];
     for (let i = Number(start); i <= Number(end); i++) range.push(i);
 
@@ -336,6 +351,7 @@ function Content({ book, chapter, verse, onLoadingChange }) {
   const handleClearSelection = () => {
     setSelectedVerses([]);
     setIsSelectionMode(false);
+    setAiSummary(null);
   };
 
   // Handle action complete - refresh highlights, etc.
@@ -450,6 +466,7 @@ function Content({ book, chapter, verse, onLoadingChange }) {
     setActiveCrossReference(prev => (Object.keys(prev).length > 0 ? {} : prev));
     setSelectedVerses(prev => (prev.length > 0 ? [] : prev));
     setIsSelectionMode(prev => (prev ? false : prev));
+    setAiSummary(null);
 
     const currentBibleUrl = getBible();
     const splitEnabled = isSplitViewEnabled();
@@ -618,7 +635,7 @@ function Content({ book, chapter, verse, onLoadingChange }) {
       ? `${h_lang} (${params.chapter}:${params.verse}) | ${getTranslation().siteTitle}` 
       : `${h_lang} (${params.chapter}) | ${getTranslation().siteTitle}`;
     setChaptername(h_lang);
-  }, [titlesData, params.book, params.chapter, params.verse]);
+  }, [titlesData, params.book, params.chapter, params.verse, settingsTick]);
 
   // --- UI RENDERING HELPERS ---
   const renderCrossReferences = (references, verseIndex, verseNums = []) => {
@@ -805,6 +822,29 @@ function Content({ book, chapter, verse, onLoadingChange }) {
     return highlight?.h || null;
   };
 
+  const renderAiSummaryButton = (cardEndVerse, isSecondPane) => {
+    if (isSecondPane || !isOnline || selectedVerses.length === 0) return null;
+    const lastSelected = selectedVerses[selectedVerses.length - 1];
+    if (Number(cardEndVerse) !== Number(lastSelected)) return null;
+    return (
+      <button
+        type="button"
+        className="ai-summary-trigger"
+        title="Summarize with AI"
+        aria-label="Summarize with AI"
+        onClick={(e) => {
+          e.stopPropagation();
+          const rect = e.currentTarget.getBoundingClientRect();
+          setAiSummary((prev) => (prev ? null : { rect }));
+        }}
+      >
+        <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" fill="currentColor" viewBox="0 0 16 16">
+          <path d="M7.657 6.247c.11-.33.576-.33.686 0l.645 1.937a2.89 2.89 0 0 0 1.829 1.828l1.936.645c.33.11.33.576 0 .686l-1.937.645a2.89 2.89 0 0 0-1.828 1.829l-.645 1.936a.361.361 0 0 1-.686 0l-.645-1.937a2.89 2.89 0 0 0-1.828-1.828l-1.937-.645a.361.361 0 0 1 0-.686l1.937-.645a2.89 2.89 0 0 0 1.828-1.828l.645-1.937zM3.794 1.148a.217.217 0 0 1 .412 0l.387 1.162c.173.518.579.924 1.097 1.097l1.162.387a.217.217 0 0 1 0 .412l-1.162.387A1.734 1.734 0 0 0 4.593 5.69l-.387 1.162a.217.217 0 0 1-.412 0L3.407 5.69A1.734 1.734 0 0 0 2.31 4.593l-1.162-.387a.217.217 0 0 1 0-.412l1.162-.387A1.734 1.734 0 0 0 3.407 2.31l.387-1.162zM10.863.099a.145.145 0 0 1 .274 0l.258.774c.115.346.386.617.732.732l.774.258a.145.145 0 0 1 0 .274l-.774.258a1.156 1.156 0 0 0-.732.732l-.258.774a.145.145 0 0 1-.274 0l-.258-.774a1.156 1.156 0 0 0-.732-.732L9.1 2.137a.145.145 0 0 1 0-.274l.774-.258c.346-.115.617-.386.732-.732L10.863.1z" />
+        </svg>
+      </button>
+    );
+  };
+
   // --- UI RENDERING useMemo (cardsContent)  // --- UI RENDERING HELPER (Bilingual support) ---
   const renderCards = (currentBibleData, paneLang, isSecondPane) => {
     const hasPaneError = isSecondPane ? loadError2 : loadError;
@@ -955,6 +995,8 @@ function Content({ book, chapter, verse, onLoadingChange }) {
           const compactMargin = hasGroupIndicators ? 'mb-1' : 'mb-0';
           const wrapperMarginClass = (isGroupSelected && isNextSelected) ? 'col mb-0 pushdata' : `col ${currentCompact ? compactMargin : 'mb-2'} pushdata`;
 
+          const aiSummaryBtn = isGroupSelected ? renderAiSummaryButton(endVerse, isSecondPane) : null;
+
           finalContent.push(
             <div
               key={`url-group-${startVerse}-${endVerse}`}
@@ -964,7 +1006,7 @@ function Content({ book, chapter, verse, onLoadingChange }) {
               data-verse-end={endVerse}
             >
               <div
-                className={`words-text-card ${currentCompact ? '' : 'shadow-sm card'} ${selectionClass}`}
+                className={`words-text-card ${currentCompact ? '' : 'shadow-sm card'} ${selectionClass} ${aiSummaryBtn ? 'has-ai-btn' : ''}`}
                 data-theme={currentTheme}
                 onClick={() => handleVerseSelectRange(startVerse, endVerse)}
                 style={{ cursor: 'pointer', transition: 'all 0.2s ease' }}
@@ -1004,6 +1046,7 @@ function Content({ book, chapter, verse, onLoadingChange }) {
                   {/* Render cross-references for the entire group, using the index of the first verse */}
                   {renderCrossReferences(groupCrossReferences, i, versesInRange.map(v => Number(v.v)))}
                 </div>
+                {aiSummaryBtn}
               </div>
             </div>
           );
@@ -1099,6 +1142,8 @@ function Content({ book, chapter, verse, onLoadingChange }) {
             const compactMargin = (hasMainIndicators || hasInnerIndicators) ? 'mb-1' : 'mb-0';
             const wrapperMarginClass = (isGroupSelected && isNextSelected) ? 'col mb-0 pushdata' : `col ${currentCompact ? compactMargin : 'mb-2'} pushdata`;
 
+            const aiSummaryBtn = isGroupSelected ? renderAiSummaryButton(groupEndV, isSecondPane) : null;
+
             finalContent.push(
               <div
                 key={`group-${groupKey.type}-${groupKey.id}`}
@@ -1108,7 +1153,7 @@ function Content({ book, chapter, verse, onLoadingChange }) {
                 data-verse-end={groupEndV}
               >
                 <div
-                  className={`words-text-card ${currentCompact ? '' : 'shadow-sm card'} ${selectionClass}`}
+                  className={`words-text-card ${currentCompact ? '' : 'shadow-sm card'} ${selectionClass} ${aiSummaryBtn ? 'has-ai-btn' : ''}`}
                   onClick={() => handleVerseSelectRange(groupStartV, groupEndV)}
                   style={{ cursor: 'pointer', transition: 'all 0.2s ease' }}
                 >
@@ -1140,6 +1185,7 @@ function Content({ book, chapter, verse, onLoadingChange }) {
                     </div>
                     {renderCrossReferences(groupCrossReferences, i, groupVerses.map(v => Number(v.v)))}
                   </div>
+                  {aiSummaryBtn}
                 </div>
               </div>
             );
@@ -1171,6 +1217,8 @@ function Content({ book, chapter, verse, onLoadingChange }) {
             const compactMargin = indicators ? 'mb-1' : 'mb-0';
             const wrapperMarginClass = (isSelected && isNextSelected) ? 'col mb-0 pushdata' : `col ${currentCompact ? compactMargin : 'mb-2'} pushdata`;
 
+            const aiSummaryBtn = isSelected ? renderAiSummaryButton(verseNum, isSecondPane) : null;
+
             finalContent.push(
               <div
                 key={`v-${verseData.v}`}
@@ -1180,7 +1228,7 @@ function Content({ book, chapter, verse, onLoadingChange }) {
                 data-verse-end={verseNum}
               >
                 <div
-                  className={`words-text-card ${currentCompact ? '' : 'shadow-sm card'} ${selectionClass}`}
+                  className={`words-text-card ${currentCompact ? '' : 'shadow-sm card'} ${selectionClass} ${aiSummaryBtn ? 'has-ai-btn' : ''}`}
                   data-theme={currentTheme}
                   onClick={() => handleVerseSelect(verseNum)}
                   style={{
@@ -1209,6 +1257,7 @@ function Content({ book, chapter, verse, onLoadingChange }) {
                     </div>
                     {renderCrossReferences(verseCrossReferences, i, [verseNum])}
                   </div>
+                  {aiSummaryBtn}
                 </div>
               </div>
             );
@@ -1221,7 +1270,7 @@ function Content({ book, chapter, verse, onLoadingChange }) {
 
   const cardsContent = useMemo(() => {
     return renderCards(bibleData, getLanguage() || 'Malayalam', false);
-  }, [bibleData, titlesData, headingsData, crossRefData, introData, activeCrossReference, location, expandedReferences, selectedVerses, chapterUserData, isUserDataLoaded, currentTheme, settingsTick, verseReferencesToggledOn, userBookmarksMap, userNotesMap, userHighlightsMap, loadError]);
+  }, [bibleData, titlesData, headingsData, crossRefData, introData, activeCrossReference, location, expandedReferences, selectedVerses, chapterUserData, isUserDataLoaded, currentTheme, settingsTick, verseReferencesToggledOn, userBookmarksMap, userNotesMap, userHighlightsMap, loadError, isOnline]);
 
   const cardsContent2 = useMemo(() => {
     if (!isSplitView) return null;
@@ -1831,6 +1880,22 @@ function Content({ book, chapter, verse, onLoadingChange }) {
         />
       )}
 
+
+      {aiSummary && selectedVerses.length > 0 && (
+        <AiSummaryCard
+          anchorRect={aiSummary.rect}
+          book={params.book}
+          chapter={params.chapter}
+          chapterName={chaptername}
+          selectedVerses={selectedVerses}
+          bibleData={bibleData}
+          crossRefData={crossRefData}
+          titlesData={titlesData}
+          language={lang1}
+          theme={currentTheme}
+          onClose={() => setAiSummary(null)}
+        />
+      )}
 
     </>
   );

@@ -451,6 +451,11 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
+  // Never intercept Vite dev server source/dependency modules
+  if (requestPath.startsWith("/src/") || requestPath.startsWith("/node_modules/") || requestPath.startsWith("/@")) {
+    return;
+  }
+
   // 5. Other same-origin JS/CSS (e.g. /assets/js/*)
   if (/\.(js|css)$/i.test(requestPath)) {
     event.respondWith(handleCachedDataOrStatic(event, requestPath, RUNTIME_CACHE));
