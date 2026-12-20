@@ -438,7 +438,7 @@ function AiSummaryCard({
         const response = await fetch(AI_WORKER_URL, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ messages, stream: true }),
+          body: JSON.stringify({ messages, stream: false }),
           signal: controller.signal,
         });
 
