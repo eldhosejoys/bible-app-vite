@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { getCrossReferencesForBook } from '../config/CrossReferenceLoader';
 import { formatVerseRange } from '../config/Utils';
 
@@ -122,8 +123,6 @@ function autoLinkReferences(doc, refMatcher) {
       }
       const a = doc.createElement('a');
       a.setAttribute('href', href);
-      a.setAttribute('target', '_blank');
-      a.setAttribute('rel', 'noopener noreferrer');
       a.setAttribute('class', 'ai-ref-link');
       a.textContent = match[0];
       frag.appendChild(a);
@@ -177,9 +176,12 @@ function sanitizeHtml(raw, isPartial = false, refMatcher = null) {
         if (internal) {
           child.setAttribute('href', internal);
           child.classList.add('ai-ref-link');
+          child.removeAttribute('target');
+          child.removeAttribute('rel');
+        } else {
+          child.setAttribute('target', '_blank');
+          child.setAttribute('rel', 'noopener noreferrer');
         }
-        child.setAttribute('target', '_blank');
-        child.setAttribute('rel', 'noopener noreferrer');
       }
       stripInlineThemeStyles(child);
       walk(child);
@@ -352,6 +354,7 @@ function AiSummaryCard({
   theme,
   onClose,
 }) {
+  const navigate = useNavigate();
   const refMatcher = useMemo(() => buildRefMatcher(titlesData), [titlesData]);
   const [status, setStatus] = useState('pending'); // 'pending' | 'streaming' | 'done' | 'error'
   const [errorMsg, setErrorMsg] = useState('');
@@ -359,6 +362,19 @@ function AiSummaryCard({
   const contentRef = useRef(null);
   const cardRef = useRef(null);
   const dragOffsetRef = useRef(null);
+
+  const handleContentClick = (e) => {
+    if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) {
+      return;
+    }
+    const link = e.target.closest?.('a.ai-ref-link');
+    if (!link) return;
+    const href = link.getAttribute('href');
+    if (!href || !normalizeInternalHref(href)) return;
+    e.preventDefault();
+    onClose();
+    navigate(href);
+  };
 
   const cardWidth = Math.min(500, window.innerWidth - 32);
   const [cardPos, setCardPos] = useState(() =>
@@ -631,6 +647,7 @@ function AiSummaryCard({
         <div
           ref={contentRef}
           className="ai-summary-html"
+          onClick={handleContentClick}
           style={{ display: status === 'streaming' || status === 'done' ? 'block' : 'none' }}
         />
       </div>
