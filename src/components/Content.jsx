@@ -219,6 +219,7 @@ function Content({ book, chapter, verse, onLoadingChange }) {
   const loadedBibleUrl2Ref = useRef(null);
   const loadedBookRef = useRef(null);
   const loadedChapterRef = useRef(null);
+  const preserveAiSummaryPathRef = useRef(null);
 
   // Fetch user data (bookmarks, notes, highlights)
   useEffect(() => {
@@ -466,7 +467,12 @@ function Content({ book, chapter, verse, onLoadingChange }) {
     setActiveCrossReference(prev => (Object.keys(prev).length > 0 ? {} : prev));
     setSelectedVerses(prev => (prev.length > 0 ? [] : prev));
     setIsSelectionMode(prev => (prev ? false : prev));
-    setAiSummary(null);
+    if (preserveAiSummaryPathRef.current === location.pathname) {
+      preserveAiSummaryPathRef.current = null;
+    } else {
+      preserveAiSummaryPathRef.current = null;
+      setAiSummary(null);
+    }
 
     const currentBibleUrl = getBible();
     const splitEnabled = isSplitViewEnabled();
@@ -835,7 +841,21 @@ function Content({ book, chapter, verse, onLoadingChange }) {
         onClick={(e) => {
           e.stopPropagation();
           const rect = e.currentTarget.getBoundingClientRect();
-          setAiSummary((prev) => (prev ? null : { rect }));
+          setAiSummary((prev) =>
+            prev
+              ? null
+              : {
+                  rect,
+                  book: params.book,
+                  chapter: params.chapter,
+                  chapterName: chaptername,
+                  selectedVerses: [...selectedVerses],
+                  bibleData,
+                  crossRefData,
+                  titlesData,
+                  language: getLanguage() || 'Malayalam',
+                }
+          );
         }}
       >
         <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" fill="currentColor" viewBox="0 0 16 16">
@@ -1881,18 +1901,21 @@ function Content({ book, chapter, verse, onLoadingChange }) {
       )}
 
 
-      {aiSummary && selectedVerses.length > 0 && (
+      {aiSummary && (
         <AiSummaryCard
           anchorRect={aiSummary.rect}
-          book={params.book}
-          chapter={params.chapter}
-          chapterName={chaptername}
-          selectedVerses={selectedVerses}
-          bibleData={bibleData}
-          crossRefData={crossRefData}
-          titlesData={titlesData}
-          language={lang1}
+          book={aiSummary.book}
+          chapter={aiSummary.chapter}
+          chapterName={aiSummary.chapterName}
+          selectedVerses={aiSummary.selectedVerses}
+          bibleData={aiSummary.bibleData}
+          crossRefData={aiSummary.crossRefData}
+          titlesData={aiSummary.titlesData}
+          language={aiSummary.language}
           theme={currentTheme}
+          onBeforeNavigate={(href) => {
+            preserveAiSummaryPathRef.current = href;
+          }}
           onClose={() => setAiSummary(null)}
         />
       )}

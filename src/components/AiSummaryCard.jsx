@@ -352,6 +352,7 @@ function AiSummaryCard({
   titlesData,
   language,
   theme,
+  onBeforeNavigate,
   onClose,
 }) {
   const navigate = useNavigate();
@@ -372,7 +373,7 @@ function AiSummaryCard({
     const href = link.getAttribute('href');
     if (!href || !normalizeInternalHref(href)) return;
     e.preventDefault();
-    onClose();
+    onBeforeNavigate?.(href);
     navigate(href);
   };
 
