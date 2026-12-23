@@ -146,7 +146,7 @@ function Content({ book, chapter, verse, onLoadingChange }) {
 
   // Note tooltip state (for quick preview - rendered at top level)
   const [hoverNoteTooltip, setHoverNoteTooltip] = useState(null); // { note, x, y }
-  const [aiSummary, setAiSummary] = useState(null); // { rect } when AI summary card is open
+  const [aiSummaries, setAiSummaries] = useState([]); // last 3 generated summary snapshots
   const [isOnline, setIsOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true));
 
   const [chapterUserData, setChapterUserData] = useState({ bookmarks: [], notes: [], highlights: [] });
@@ -219,7 +219,29 @@ function Content({ book, chapter, verse, onLoadingChange }) {
   const loadedBibleUrl2Ref = useRef(null);
   const loadedBookRef = useRef(null);
   const loadedChapterRef = useRef(null);
-  const preserveAiSummaryPathRef = useRef(null);
+
+  const MAX_AI_SUMMARIES = 3;
+
+  const minimizeAllAiSummaries = () => {
+    setAiSummaries((prev) =>
+      prev.some((s) => !s.isMinimized)
+        ? prev.map((s) => (s.isMinimized ? s : { ...s, isMinimized: true }))
+        : prev
+    );
+  };
+
+  const toggleAiSummaryMinimize = (id) => {
+    setAiSummaries((prev) =>
+      prev.map((s) => {
+        if (s.id === id) return { ...s, isMinimized: !s.isMinimized };
+        return s.isMinimized ? s : { ...s, isMinimized: true };
+      })
+    );
+  };
+
+  const removeAiSummary = (id) => {
+    setAiSummaries((prev) => prev.filter((s) => s.id !== id));
+  };
 
   // Fetch user data (bookmarks, notes, highlights)
   useEffect(() => {
@@ -287,7 +309,6 @@ function Content({ book, chapter, verse, onLoadingChange }) {
     const handleOnline = () => setIsOnline(true);
     const handleOffline = () => {
       setIsOnline(false);
-      setAiSummary(null);
     };
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
@@ -311,7 +332,7 @@ function Content({ book, chapter, verse, onLoadingChange }) {
 
   // Toggle verse selection
   const handleVerseSelect = (verseNum) => {
-    setAiSummary(null);
+    minimizeAllAiSummaries();
     setSelectedVerses(prev => {
       if (prev.includes(verseNum)) {
         const newSelection = prev.filter(v => v !== verseNum);
@@ -328,7 +349,7 @@ function Content({ book, chapter, verse, onLoadingChange }) {
 
   // Toggle selection for a range of verses (for grouped cards)
   const handleVerseSelectRange = (start, end) => {
-    setAiSummary(null);
+    minimizeAllAiSummaries();
     const range = [];
     for (let i = Number(start); i <= Number(end); i++) range.push(i);
 
@@ -352,7 +373,7 @@ function Content({ book, chapter, verse, onLoadingChange }) {
   const handleClearSelection = () => {
     setSelectedVerses([]);
     setIsSelectionMode(false);
-    setAiSummary(null);
+    minimizeAllAiSummaries();
   };
 
   // Handle action complete - refresh highlights, etc.
@@ -467,12 +488,26 @@ function Content({ book, chapter, verse, onLoadingChange }) {
     setActiveCrossReference(prev => (Object.keys(prev).length > 0 ? {} : prev));
     setSelectedVerses(prev => (prev.length > 0 ? [] : prev));
     setIsSelectionMode(prev => (prev ? false : prev));
-    if (preserveAiSummaryPathRef.current === location.pathname) {
-      preserveAiSummaryPathRef.current = null;
-    } else {
-      preserveAiSummaryPathRef.current = null;
-      setAiSummary(null);
-    }
+    setAiSummaries((prev) => {
+      if (prev.length === 0) return prev;
+      let expandIdx = -1;
+      for (let i = prev.length - 1; i >= 0; i--) {
+        if (prev[i].sourcePath === location.pathname) {
+          expandIdx = i;
+          break;
+        }
+      }
+      let changed = false;
+      const next = prev.map((s, idx) => {
+        const shouldMinimize = idx !== expandIdx;
+        if (s.isMinimized !== shouldMinimize) {
+          changed = true;
+          return { ...s, isMinimized: shouldMinimize };
+        }
+        return s;
+      });
+      return changed ? next : prev;
+    });
 
     const currentBibleUrl = getBible();
     const splitEnabled = isSplitViewEnabled();
@@ -841,21 +876,36 @@ function Content({ book, chapter, verse, onLoadingChange }) {
         onClick={(e) => {
           e.stopPropagation();
           const rect = e.currentTarget.getBoundingClientRect();
-          setAiSummary((prev) =>
-            prev
-              ? null
-              : {
-                  rect,
-                  book: params.book,
-                  chapter: params.chapter,
-                  chapterName: chaptername,
-                  selectedVerses: [...selectedVerses],
-                  bibleData,
-                  crossRefData,
-                  titlesData,
-                  language: getLanguage() || 'Malayalam',
-                }
-          );
+          const lang = getLanguage() || 'Malayalam';
+          const id = `${params.book}-${params.chapter}-${selectedVerses.join(',')}-${lang}`;
+          setAiSummaries((prev) => {
+            const existing = prev.find((s) => s.id === id);
+            if (existing) {
+              if (!existing.isMinimized) {
+                return prev.filter((s) => s.id !== id);
+              }
+              return prev.map((s) =>
+                s.id === id ? { ...s, isMinimized: false } : { ...s, isMinimized: true }
+              );
+            }
+            return [
+              ...prev.map((s) => (s.isMinimized ? s : { ...s, isMinimized: true })),
+              {
+                id,
+                rect,
+                sourcePath: location.pathname,
+                book: params.book,
+                chapter: params.chapter,
+                chapterName: chaptername,
+                selectedVerses: [...selectedVerses],
+                bibleData,
+                crossRefData,
+                titlesData,
+                language: lang,
+                isMinimized: false,
+              },
+            ].slice(-MAX_AI_SUMMARIES);
+          });
         }}
       >
         <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" fill="currentColor" viewBox="0 0 16 16">
@@ -1901,24 +1951,34 @@ function Content({ book, chapter, verse, onLoadingChange }) {
       )}
 
 
-      {aiSummary && (
-        <AiSummaryCard
-          anchorRect={aiSummary.rect}
-          book={aiSummary.book}
-          chapter={aiSummary.chapter}
-          chapterName={aiSummary.chapterName}
-          selectedVerses={aiSummary.selectedVerses}
-          bibleData={aiSummary.bibleData}
-          crossRefData={aiSummary.crossRefData}
-          titlesData={aiSummary.titlesData}
-          language={aiSummary.language}
-          theme={currentTheme}
-          onBeforeNavigate={(href) => {
-            preserveAiSummaryPathRef.current = href;
-          }}
-          onClose={() => setAiSummary(null)}
-        />
-      )}
+      {aiSummaries.length > 0 && (() => {
+        const minimizedIds = aiSummaries.filter((s) => s.isMinimized).map((s) => s.id);
+        return aiSummaries.map((s) => {
+          const minIdx = minimizedIds.indexOf(s.id);
+          const minimizedOffset =
+            minIdx >= 0 ? (minIdx - (minimizedIds.length - 1) / 2) * 54 : 0;
+          return (
+            <AiSummaryCard
+              key={s.id}
+              anchorRect={s.rect}
+              book={s.book}
+              chapter={s.chapter}
+              chapterName={s.chapterName}
+              selectedVerses={s.selectedVerses}
+              bibleData={s.bibleData}
+              crossRefData={s.crossRefData}
+              titlesData={s.titlesData}
+              language={s.language}
+              theme={currentTheme}
+              isMinimized={s.isMinimized}
+              minimizedOffset={minimizedOffset}
+              onToggleMinimize={() => toggleAiSummaryMinimize(s.id)}
+              onBeforeNavigate={minimizeAllAiSummaries}
+              onClose={() => removeAiSummary(s.id)}
+            />
+          );
+        });
+      })()}
 
     </>
   );

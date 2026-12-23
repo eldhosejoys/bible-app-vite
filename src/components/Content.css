@@ -801,3 +801,24 @@
   border-top-color: rgba(15, 23, 42, 0.1);
   background: #f1f3f9;
 }
+
+.ai-summary-card.is-minimized {
+  right: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  max-width: 220px;
+  border-right: none;
+  border-radius: 12px 0 0 12px;
+  box-shadow: -6px 8px 24px rgba(0, 0, 0, 0.35);
+}
+
+.ai-summary-card.is-minimized .ai-summary-header {
+  border-bottom: none;
+  cursor: pointer;
+  padding: 10px 8px 10px 12px;
+}
+
+.ai-summary-card.is-minimized .ai-summary-body,
+.ai-summary-card.is-minimized .ai-summary-footer {
+  display: none;
+}

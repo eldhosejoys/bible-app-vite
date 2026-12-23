@@ -352,6 +352,9 @@ function AiSummaryCard({
   titlesData,
   language,
   theme,
+  isMinimized,
+  minimizedOffset = 0,
+  onToggleMinimize,
   onBeforeNavigate,
   onClose,
 }) {
@@ -373,6 +376,7 @@ function AiSummaryCard({
     const href = link.getAttribute('href');
     if (!href || !normalizeInternalHref(href)) return;
     e.preventDefault();
+    if (window.location.pathname === href) return;
     onBeforeNavigate?.(href);
     navigate(href);
   };
@@ -383,6 +387,7 @@ function AiSummaryCard({
   );
 
   const handleHeaderPointerDown = (e) => {
+    if (isMinimized) return;
     if (e.button !== 0 || e.target.closest('button')) return;
     if (!cardRef.current) return;
     const rect = cardRef.current.getBoundingClientRect();
@@ -415,12 +420,13 @@ function AiSummaryCard({
   }, [isDragging]);
 
   useEffect(() => {
+    if (isMinimized) return;
     const onKeyDown = (e) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onClose]);
+  }, [isMinimized, onClose]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -602,20 +608,25 @@ function AiSummaryCard({
   return (
     <div
       ref={cardRef}
-      className={`ai-summary-card${isDragging ? ' is-dragging' : ''}`}
+      className={`ai-summary-card${isDragging ? ' is-dragging' : ''}${isMinimized ? ' is-minimized' : ''}`}
       data-theme={theme}
-      style={{
-        left: `${cardPos.left}px`,
-        top: `${cardPos.top}px`,
-        width: `${cardWidth}px`,
-        maxHeight: `${cardPos.maxHeight}px`,
-      }}
+      style={
+        isMinimized
+          ? { top: `calc(50% + ${minimizedOffset}px)` }
+          : {
+              left: `${cardPos.left}px`,
+              top: `${cardPos.top}px`,
+              width: `${cardWidth}px`,
+              maxHeight: `${cardPos.maxHeight}px`,
+            }
+      }
       onClick={(e) => e.stopPropagation()}
     >
       <div
         className="ai-summary-header"
         onPointerDown={handleHeaderPointerDown}
-        title="Drag to move"
+        onClick={isMinimized ? onToggleMinimize : undefined}
+        title={isMinimized ? 'Open summary' : 'Drag to move'}
       >
         <span className="ai-summary-header-icon" aria-hidden="true">
           <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" fill="currentColor" viewBox="0 0 16 16">
@@ -623,10 +634,24 @@ function AiSummaryCard({
           </svg>
         </span>
         <span className="ai-summary-ref">{displayBookName} {chapter}:{formatVerseRange(selectedVerses)}</span>
+        {!isMinimized && (
+          <button
+            type="button"
+            className="ai-summary-close"
+            onClick={onToggleMinimize}
+            aria-label="Minimize summary"
+            title="Minimize"
+          >
+            −
+          </button>
+        )}
         <button
           type="button"
           className="ai-summary-close"
-          onClick={onClose}
+          onClick={(e) => {
+            e.stopPropagation();
+            onClose();
+          }}
           aria-label="Close summary"
           title="Close"
         >
